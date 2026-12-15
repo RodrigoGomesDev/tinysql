@@ -1,0 +1,31 @@
+code,name,continent,population_millions
+BR,Brazil,South America,216.4
+AR,Argentina,South America,46.7
+CL,Chile,South America,19.6
+CO,Colombia,South America,52.1
+MX,Mexico,North America,128.5
+US,United States,North America,334.9
+CA,Canada,North America,40.1
+GB,United Kingdom,Europe,68.3
+FR,France,Europe,68.2
+DE,Germany,Europe,84.5
+ES,Spain,Europe,48.3
+IT,Italy,Europe,58.9
+PT,Portugal,Europe,10.5
+SE,Sweden,Europe,10.6
+PL,Poland,Europe,36.7
+NG,Nigeria,Africa,223.8
+ZA,South Africa,Africa,60.4
+EG,Egypt,Africa,112.7
+KE,Kenya,Africa,55.1
+IN,India,Asia,1428.6
+JP,Japan,Asia,123.3
+KR,South Korea,Asia,51.7
+CN,China,Asia,1409.7
+TH,Thailand,Asia,71.8
+ID,Indonesia,Asia,277.5
+IR,Iran,Asia,89.2
+TR,Turkey,Asia,85.3
+AU,Australia,Oceania,26.6
+NZ,New Zealand,Oceania,5.2
+IS,Iceland,Europe,

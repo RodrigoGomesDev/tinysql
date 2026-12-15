@@ -1,0 +1,161 @@
+id,title,year,release_date,genre,director,country_code,runtime_min,budget_musd,streaming
+1,The Iron Archive,2022,2022-10-07,Documentary,Jonas Weber,GB,117,52.3,false
+2,"""Distant"" Garden",1989,1989-06-13,Comedy,Kemi Kowalski,KE,122,29.6,false
+3,"A River, Silent",2019,2019-08-09,Documentary,Elena Petrov,IT,108,48.8,false
+4,"""Last"" Engine",2015,2015-05-12,Sci-Fi,Bruno Dubois,CA,167,41.1,true
+5,"A Signal, Electric",2011,2011-01-03,Drama,Elena Dubois,PT,130,59.6,false
+6,Horizon of the Lost Sun,2018,2018-06-07,Horror,Camila Becker,ID,110,30.7,false
+7,Summer of the Hidden Sun,2006,2006-03-14,Horror,Lucas Haddad,PT,110,22.7,false
+8,Station of the Burning Sun,1998,1998-09-25,Drama,Mara Garcia,PT,96,16.2,false
+9,"A River, Burning",1997,1997-11-16,Horror,Ines Eriksen,ZA,141,19.1,true
+10,"A River, Hidden",1990,1990-11-13,Drama,Kemi Rossi,NG,156,26.5,false
+11,Summer of the Electric Sun,2016,2016-07-03,Drama,Diego Haddad,KE,169,,false
+12,Winters,2018,2018-01-28,Sci-Fi,Jonas Okafor,IR,98,193.1,false
+13,"A Tide, Northern",1983,1983-11-20,Thriller,Ana Rossi,SE,129,12.2,false
+14,Echo of the Hidden Sun,2000,2000-09-13,Comedy,Diego Tanaka,US,168,36.5,false
+15,Harbors,2006,2006-12-19,Sci-Fi,Camila Becker,,116,,false
+16,"""Burning"" River",2012,2012-05-11,Thriller,Elena Petrov,PL,154,26.7,false
+17,"""Glass"" Coast",2015,2015-02-04,Comedy,Lucas Haddad,JP,156,40.5,true
+18,"A Night, Crimson",2008,2008-07-15,Thriller,Bruno Dubois,NZ,89,15.7,false
+19,"""Wild"" Harbor",1979,1979-05-22,Drama,Felipe Santos,NZ,95,4.7,false
+20,The Velvet Frontier,2020,2020-11-15,Romance,Grace Nakamura,CA,165,5.3,true
+21,Lanterns,1997,1997-02-26,Documentary,Diego Lima,IR,68,54.5,false
+22,The Broken Winter,2007,2007-04-13,Drama,Ines Eriksen,BR,87,26.3,false
+23,"A Winter, Northern",2020,2020-01-06,Comedy,Olga Garcia,PL,130,48.3,true
+24,The Silent Mirror,1978,1978-06-13,Horror,Tomas Becker,CA,170,46.6,false
+25,Coasts,2019,2019-10-26,Comedy,Bruno Dubois,JP,132,4.3,true
+26,The Last Horizon,1995,1995-02-04,Romance,Bruno Dubois,EG,115,56.5,false
+27,Silent Summer,2002,2002-04-17,Drama,Felipe Santos,CA,142,49.8,false
+28,"A Kingdom, Last",1988,1988-07-23,Thriller,Tomas Rossi,PT,101,11.9,false
+29,Orchard of the Golden Sun,1987,1987-08-07,Drama,Olga Garcia,DE,143,,false
+30,Hollow Kingdom,2009,2009-05-04,Horror,Hiro Costa,TH,117,38.8,true
+31,"A Night, Wild",2000,2000-12-11,Documentary,Grace Nakamura,IR,99,60.1,true
+32,"A Echo, Burning",1987,1987-01-17,Comedy,Diego Lima,DE,161,57.6,false
+33,"A Echo, Broken",2016,2016-03-22,Animation,Diego Lima,MX,76,12,true
+34,"A Atlas, Golden",1996,1996-11-08,Romance,Lucas Haddad,ZA,168,49.1,false
+35,Garden of the Iron Sun,2021,2021-04-13,Animation,Elena Petrov,BR,73,33.8,false
+36,"""Glass"" Winter",2021,2021-01-17,Romance,Bruno Petrov,ID,107,42.7,false
+37,Tides,2014,2014-08-16,Drama,Kemi Rossi,,97,,false
+38,Broken Frontier,2000,2000-03-27,Horror,Mara Garcia,CA,110,36.1,true
+39,Horizons,1990,1990-12-15,Sci-Fi,Jonas Okafor,CA,91,62.2,false
+40,Northern Mirror,1988,1988-05-13,Drama,Grace Eriksen,AU,155,,true
+41,Rivers,1997,1997-07-16,Documentary,Kemi Nakamura,,92,50.1,false
+42,Wild Archive,1996,1996-09-12,Animation,Grace Eriksen,MX,109,3.9,false
+43,Station of the Crimson Sun,1978,1978-09-13,Documentary,Kemi Ferreira,TH,106,55.7,false
+44,"""Paper"" Echo",1984,1984-05-06,Documentary,Olga Garcia,IT,104,12.1,false
+45,Broken Lantern,2025,2025-09-11,Documentary,Diego Haddad,IS,107,7.7,false
+46,Atlass,1980,1980-11-14,Documentary,Diego Tanaka,DE,120,32.9,false
+47,Distant Signal,2005,2005-12-12,Comedy,Grace Rossi,IR,119,39.7,false
+48,Northern Archive,2016,2016-10-06,Documentary,Ines Kowalski,CL,85,26.5,true
+49,"A Orchard, Glass",1982,1982-06-13,Romance,Ana Rossi,AU,148,36.1,false
+50,Hidden Horizon,1997,1997-12-11,Documentary,Elena Dubois,ZA,85,21.6,false
+51,"""Bright"" Winter",2017,2017-12-03,Drama,Kemi Rossi,IR,120,22.2,false
+52,Night of the Last Sun,2006,2006-08-21,Horror,Bruno Petrov,IS,161,29.7,false
+53,"A Lantern, Northern",2002,2002-08-17,Animation,Felipe Santos,EG,76,25.9,true
+54,Quiet Winter,1982,1982-09-27,Thriller,Felipe Okafor,AU,88,14.7,false
+55,"""Broken"" Atlas",2022,2022-09-11,Sci-Fi,Kemi Ferreira,TH,128,63.6,true
+56,"A Orchard, Midnight",1981,1981-06-13,Thriller,Kemi Rossi,PT,99,,false
+57,"A Archive, Paper",2016,2016-08-08,Comedy,Bruno Petrov,,130,31.6,false
+58,Signal of the Bright Sun,1992,1992-03-07,Documentary,Camila Becker,TH,105,37.7,true
+59,Coast of the Northern Sun,1997,1997-05-12,Drama,Elena Petrov,CA,106,18.1,false
+60,The Lost Orchard,2006,2006-06-02,Documentary,Felipe Ferreira,FR,94,59.2,false
+61,The Lost Garden,1986,1986-05-19,Thriller,Kemi Nakamura,IN,160,,false
+62,The Paper Harbor,2011,2011-03-04,Drama,Jonas Weber,NG,107,50.2,false
+63,The Hidden Signal,2006,2006-12-13,Romance,Felipe Santos,AR,103,57.9,false
+64,"A Winter, Paper",2015,2015-11-02,Documentary,Jonas Okafor,US,119,53.2,false
+65,Engines,1984,1984-05-06,Horror,Tomas Becker,ES,147,26.1,true
+66,Coast of the Golden Sun,2007,2007-09-19,Comedy,Mara Garcia,,92,60.2,false
+67,Golden Archive,2000,2000-10-18,Drama,Tomas Becker,MX,138,24.2,false
+68,"A Tide, Velvet",2015,2015-12-03,Documentary,Camila Becker,TR,104,43.9,false
+69,Nights,1999,1999-07-26,Thriller,Diego Tanaka,AU,102,20.3,false
+70,The Crimson Engine,1993,1993-02-14,Thriller,Mara Ito,GB,104,31.5,false
+71,Kingdoms,1996,1996-10-25,Horror,Lucas Haddad,TR,146,,true
+72,The Northern Kingdom,2022,2022-07-09,Sci-Fi,Mara Almeida,BR,133,51.2,false
+73,Golden Night,1981,1981-08-14,Drama,Bruno Petrov,DE,129,30,false
+74,Archive of the Bright Sun,1990,1990-07-03,Sci-Fi,Jonas Okafor,KR,146,185.4,false
+75,"A Horizon, Crimson",1986,1986-09-21,Comedy,Jonas Weber,KR,132,6.3,true
+76,Orchard of the Wild Sun,1983,1983-02-25,Animation,Jonas Okafor,AR,74,17.8,false
+77,Paper Mirror,2010,2010-07-10,Thriller,Tomas Becker,AU,154,51.8,false
+78,Hollow Station,2012,2012-08-13,Documentary,Kemi Rossi,SE,125,51.2,false
+79,Golden Kingdom,2021,2021-03-03,Documentary,Kemi Lima,FR,68,36.4,false
+80,Glass Orchard,2025,2025-03-12,Thriller,Felipe Okafor,ZA,137,37,false
+81,"""Velvet"" Harbor",2011,2011-09-09,Documentary,Ines Eriksen,CO,86,1.2,false
+82,"A Station, Electric",1990,1990-09-12,Documentary,Jonas Okafor,DE,104,45.7,false
+83,Garden of the Bright Sun,1988,1988-03-27,Sci-Fi,Jonas Weber,GB,126,,false
+84,Hollow Summer,2025,2025-10-01,Horror,Grace Rossi,TH,145,33.3,false
+85,The Paper Lantern,1990,1990-03-14,Animation,Grace Eriksen,ID,106,9.1,false
+86,Harbor of the Hidden Sun,1989,1989-12-27,Animation,Bruno Petrov,IS,84,39.1,false
+87,"""Lost"" Harbor",2007,2007-05-10,Documentary,Ines Eriksen,PT,73,36.8,true
+88,Golden Tide,2004,2004-08-10,Documentary,Hiro Becker,SE,68,36.1,false
+89,Harbor of the Lost Sun,1987,1987-10-07,Thriller,Tomas Rossi,BR,137,27.6,false
+90,Station of the Broken Sun,2017,2017-02-21,Comedy,Tomas Rossi,CL,122,51.6,true
+91,Mirror of the Iron Sun,1992,1992-07-04,Horror,Mara Ito,GB,113,3.9,true
+92,Summers,2012,2012-06-21,Romance,Camila Ito,PL,149,18.7,false
+93,The Midnight Winter,1989,1989-12-26,Comedy,Olga Garcia,GB,91,12.4,false
+94,Midnight Winter,2007,2007-06-11,Animation,Felipe Santos,ID,83,39.8,false
+95,Archive of the Hidden Sun,1998,1998-08-18,Horror,Felipe Okafor,IS,126,32.3,false
+96,The Hollow Orchard,2009,2009-07-18,Horror,Felipe Ferreira,MX,127,15.1,false
+97,"A Atlas, Crimson",2018,2018-10-14,Documentary,Felipe Santos,AR,88,45.6,false
+98,Atlas of the Distant Sun,1991,1991-10-05,Romance,Camila Ito,ID,86,20.2,false
+99,"A River, Golden",2006,2006-08-14,Horror,Hiro Costa,IR,112,6.2,false
+100,Lost Lantern,1985,1985-11-15,Sci-Fi,Diego Haddad,CO,166,184.1,true
+101,Winter of the Bright Sun,2014,2014-11-11,Romance,Bruno Petrov,US,121,7.7,false
+102,Silent Signal,2010,2010-12-27,Drama,Elena Dubois,MX,152,27.3,false
+103,The Bright Night,2000,2000-05-02,Sci-Fi,Ines Eriksen,NG,153,156.6,true
+104,"A Orchard, Last",2019,2019-01-23,Drama,Felipe Santos,ES,104,56.6,true
+105,"A Engine, Paper",2022,2022-03-08,Drama,Tomas Becker,CN,162,,false
+106,River of the Hollow Sun,1983,1983-01-25,Drama,Tomas Rossi,DE,158,,true
+107,"A Garden, Glass",2019,2019-11-25,Horror,Felipe Santos,TR,136,40.3,false
+108,The Hidden Archive,1997,1997-10-15,Drama,Kemi Kowalski,US,138,60.4,false
+109,"A Archive, Wild",2020,2020-02-05,Drama,Diego Tanaka,ID,85,54.3,false
+110,"""Crimson"" Echo",2003,2003-04-22,Animation,Jonas Okafor,TR,83,50.2,false
+111,Electric Engine,1996,1996-04-26,Romance,Diego Tanaka,DE,124,57.8,false
+112,"""Crimson"" Archive",2003,2003-03-06,Animation,Felipe Santos,ES,104,55.8,false
+113,"A River, Hollow",1981,1981-12-15,Sci-Fi,Mara Garcia,ES,142,177.4,false
+114,Northern Winter,1996,1996-05-27,Animation,Olga Garcia,NZ,82,7.6,true
+115,"A Coast, Quiet",2016,2016-07-05,Romance,Jonas Okafor,BR,110,,false
+116,Lost Garden,1983,1983-09-16,Horror,Grace Nakamura,ES,164,8.5,false
+117,The Northern Station,2017,2017-03-03,Sci-Fi,Grace Eriksen,IN,126,,false
+118,The Silent Orchard,2013,2013-08-26,Thriller,Diego Haddad,BR,167,33.8,true
+119,Signals,2010,2010-04-25,Drama,Mara Garcia,KE,143,56,false
+120,Hidden Tide,2010,2010-03-19,Animation,Camila Becker,ID,88,54.3,false
+121,"""Last"" Station",1987,1987-08-18,Horror,Ana Rossi,ID,134,28.3,false
+122,Broken Archive,2005,2005-08-08,Animation,Tomas Rossi,DE,101,36.9,false
+123,Frontier of the Wild Sun,1986,1986-03-18,Comedy,Kemi Nakamura,ES,131,51.9,true
+124,"A Night, Golden",2010,2010-12-20,Thriller,Jonas Okafor,TR,145,44.4,false
+125,Signal of the Iron Sun,1995,1995-10-11,Thriller,Mara Garcia,PL,90,29.9,false
+126,"A Coast, Distant",2013,2013-11-20,Thriller,Grace Rossi,ES,154,50.7,false
+127,The Iron Frontier,2024,2024-07-25,Comedy,Diego Lima,CO,94,27.4,false
+128,Kingdom of the Silent Sun,2008,2008-10-17,Horror,Hiro Costa,IR,123,57.8,false
+129,The Burning Tide,2009,2009-09-10,Romance,Diego Haddad,EG,115,44.9,false
+130,Night of the Distant Sun,2010,2010-06-07,Animation,Jonas Okafor,TH,72,49,true
+131,"""Hidden"" Signal",1990,1990-08-05,Horror,Elena Petrov,AR,109,53,false
+132,Frontier of the Northern Sun,2006,2006-01-01,Sci-Fi,Tomas Becker,BR,149,196.3,false
+133,"""Burning"" Atlas",2018,2018-12-16,Documentary,Grace Nakamura,PL,97,46.1,false
+134,Mirrors,1987,1987-10-25,Horror,Tomas Rossi,FR,167,34.6,false
+135,Quiet Atlas,1991,1991-02-20,Thriller,Tomas Rossi,,140,18.3,true
+136,Iron Coast,1993,1993-11-22,Drama,Bruno Dubois,US,163,40.1,false
+137,The Electric Lantern,2024,2024-07-24,Romance,Camila Ito,DE,167,39.1,false
+138,The Burning Archive,2001,2001-02-27,Horror,Ines Eriksen,TR,113,24.6,false
+139,Orchard of the Velvet Sun,1987,1987-12-11,Sci-Fi,Diego Lima,NG,86,160,false
+140,Echos,2013,2013-02-13,Romance,Felipe Okafor,IT,148,42.4,true
+141,The Electric Summer,2024,2024-05-02,Documentary,Diego Tanaka,GB,106,12.7,false
+142,Burning Kingdom,2006,2006-04-12,Thriller,Grace Rossi,DE,164,32.6,false
+143,Archive of the Glass Sun,1991,1991-09-11,Documentary,Ines Eriksen,EG,72,54.1,false
+144,"""Iron"" River",1994,1994-06-04,Comedy,Felipe Ferreira,GB,149,29.7,true
+145,Paper Tide,2018,2018-05-12,Animation,Camila Becker,MX,108,22.8,false
+146,"""Lost"" Lantern",1994,1994-09-17,Drama,Kemi Lima,ID,171,,false
+147,"A Engine, Burning",2010,2010-03-05,Romance,Kemi Nakamura,AU,84,,false
+148,"""Golden"" Garden",2025,2025-01-01,Horror,Bruno Dubois,IT,157,56.9,false
+149,Midnight Lantern,1983,1983-07-04,Thriller,Ines Eriksen,PT,100,35.6,false
+150,"A Winter, Distant",1998,1998-01-14,Horror,Felipe Ferreira,ZA,136,58.8,false
+151,Burning Tide,1978,1978-05-13,Comedy,Grace Rossi,,146,21.9,false
+152,The Lost Atlas,2016,2016-09-08,Animation,Kemi Lima,IN,100,45.8,true
+153,Garden of the Velvet Sun,1987,1987-11-09,Animation,Bruno Dubois,DE,84,3.8,false
+154,Last Kingdom,2012,2012-10-24,Horror,Bruno Petrov,US,86,5.3,false
+155,Stations,2024,2024-06-05,Romance,Grace Nakamura,BR,100,46.1,true
+156,Silent Winter,1984,1984-06-12,Horror,Grace Rossi,DE,151,,false
+157,The Silent Summer,1981,1981-06-07,Romance,Felipe Okafor,PT,93,37.9,true
+158,The Glass Frontier,2025,2025-11-27,Romance,Hiro Becker,US,119,,false
+159,Coast of the Midnight Sun,1987,1987-07-16,Horror,Kemi Ferreira,KR,159,48.9,true
+160,Atlas of the Broken Sun,1981,1981-12-14,Sci-Fi,Camila Becker,SE,85,41.1,false
