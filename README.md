@@ -52,6 +52,44 @@ db.loadCsv('movies.csv', csvText)
 const { columns, rows, elapsedMs, plan } = db.query('SELECT genre, COUNT(*) FROM movies GROUP BY genre')
 ```
 
+### EXPLAIN in SQL
+
+`EXPLAIN SELECT ...` returns the optimized plan as text, one line per row in a `plan` column, without running the query. `EXPLAIN ANALYZE SELECT ...` runs it first, so each operator also shows how many rows it produced, followed by the rewrites the optimizer applied, the rows returned and the execution time:
+
+```sql
+EXPLAIN ANALYZE
+SELECT m.title, COUNT(*) AS votes
+FROM movies m JOIN ratings r ON r.movie_id = m.id
+WHERE m.year >= 2000
+GROUP BY m.title ORDER BY votes DESC LIMIT 5
+```
+
+```text
+Limit limit 5  (rows=5)
+  Sort votes DESC  (rows=5)
+    Project m.title, COUNT(*) AS votes  (rows=81)
+      Aggregate hash aggregate  (rows=81)
+          group by: m.title
+          compute: COUNT(*)
+        HashJoin INNER  (rows=278)
+            keys: m.id = r.movie_id
+          Scan movies AS m  (rows=90)
+              columns: id, title (2 of 10)
+              filter: m.year >= 2000
+          Scan ratings AS r  (rows=490)
+              columns: movie_id (1 of 4)
+
+Optimizations:
+  - Pushed a predicate into the scan of m
+  - Pruned 8 unused columns from m
+  - Pruned 3 unused columns from r
+
+Rows returned: 5
+Execution time: 3.847 ms
+```
+
+Runtime errors (for example `-title`) are raised by `EXPLAIN ANALYZE` exactly as by the query itself; a plain `EXPLAIN` never executes, so it only reports the plan.
+
 ### Errors
 
 Everything the engine rejects is thrown as a `SqlError` with a `kind` (`syntax`, `semantic`, `runtime` or `csv`), an English `message`, and, when the position is known, `line`, `column`, `span` and a caret `excerpt` (`error.format()` puts them together). Each error also has a stable `code` and its `params`, so an application can write its own message, for example in another language, and fall back to `message` for codes it doesn't handle:
@@ -77,7 +115,7 @@ The codes and the parameters of each one are listed in `ErrorParamsByCode` (`src
 ## Supported SQL
 
 ```sql
-[EXPLAIN]
+[EXPLAIN [ANALYZE]]
 SELECT [DISTINCT] expr [[AS] alias], ... | * | t.*
 [FROM table [[AS] alias]
    [ [INNER] JOIN t2 ON cond | LEFT [OUTER] JOIN t2 ON cond | CROSS JOIN t2 | , t2 ]...]
