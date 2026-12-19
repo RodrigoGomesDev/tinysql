@@ -25,8 +25,3 @@ export function closestMatch(input: string, candidates: Iterable<string>): strin
   }
   return best
 }
-
-export function didYouMean(input: string, candidates: Iterable<string>): string {
-  const match = closestMatch(input, candidates)
-  return match ? `. Did you mean '${match}'?` : ''
-}

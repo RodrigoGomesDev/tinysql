@@ -1,4 +1,4 @@
-import { SqlError } from './errors'
+import { sqlError, type ErrorCode, type ErrorParamsByCode } from './errors'
 import type { ColumnType, Span, Value } from './types'
 import { displayValue, toNumber } from './values'
 
@@ -8,20 +8,23 @@ export interface ScalarFunction {
   returnType: (argTypes: ColumnType[]) => ColumnType
   /** Most functions return NULL when any argument is NULL; COALESCE opts out. */
   nullPropagating: boolean
-  impl: (args: Value[], fail: (message: string) => never) => Value
+  impl: (args: Value[], fail: Fail) => Value
 }
+
+/** Raises a runtime error from inside a function implementation. */
+export type Fail = <C extends ErrorCode>(code: C, params: ErrorParamsByCode[C]) => never
 
 const text = (v: Value): string => (typeof v === 'string' ? v : displayValue(v))
 
-function numeric(name: string, v: Value, fail: (m: string) => never): number {
+function numeric(name: string, v: Value, fail: Fail): number {
   const n = toNumber(v)
-  if (n === undefined) fail(`${name}() expects a number but got '${text(v)}'`)
+  if (n === undefined) fail('function_not_numeric', { name, value: text(v) })
   return n
 }
 
-function integerArg(name: string, v: Value, fail: (m: string) => never): number {
+function integerArg(name: string, v: Value, fail: Fail): number {
   const n = numeric(name, v, fail)
-  if (!Number.isInteger(n)) fail(`${name}() expects an integer but got ${n}`)
+  if (!Number.isInteger(n)) fail('function_not_integer', { name, value: n })
   return n
 }
 
@@ -75,7 +78,7 @@ export const SCALAR_FUNCTIONS: Record<string, ScalarFunction> = {
       const from = Math.max(start - 1, 0)
       if (l === undefined) return chars.slice(from).join('')
       const length = integerArg('SUBSTR', l, fail)
-      if (length < 0) fail('SUBSTR() length must not be negative')
+      if (length < 0) fail('substr_negative_length', {})
       // SQL semantics: positions before 1 still consume length.
       const end = start - 1 + length
       return end <= from ? '' : chars.slice(from, end).join('')
@@ -97,7 +100,7 @@ export const AGGREGATE_FUNCTIONS = new Set(['COUNT', 'SUM', 'AVG', 'MIN', 'MAX']
 
 export function callScalar(fn: ScalarFunction, args: Value[], span?: Span, source?: string): Value {
   if (fn.nullPropagating && args.some((a) => a === null)) return null
-  return fn.impl(args, (message) => {
-    throw new SqlError('runtime', message, span, source)
+  return fn.impl(args, (code, params) => {
+    throw sqlError('runtime', code, params, span, source)
   })
 }

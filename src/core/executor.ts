@@ -1,4 +1,4 @@
-import { SqlError } from './errors'
+import { sqlError } from './errors'
 import { compileExpr, truthy, type Evaluator } from './evaluate'
 import { schemaOf, type AggregateSpec, type PlanNode } from './plan'
 import type { Row, Value } from './types'
@@ -177,7 +177,7 @@ interface Accumulator {
 
 function createAccumulator(spec: AggregateSpec, source?: string): Accumulator {
   const fail = (value: Value): never => {
-    throw new SqlError('runtime', `${spec.fn}() expects numbers but got '${displayValue(value)}'`, spec.span, source)
+    throw sqlError('runtime', 'aggregate_value_not_numeric', { name: spec.fn, value: displayValue(value) }, spec.span, source)
   }
   const numeric = (value: Value): number => toNumber(value) ?? fail(value)
   switch (spec.fn) {

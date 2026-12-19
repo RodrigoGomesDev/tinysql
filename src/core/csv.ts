@@ -1,4 +1,4 @@
-import { SqlError } from './errors'
+import { sqlError } from './errors'
 import type { ColumnDef, ColumnType, Row, Table, Value } from './types'
 
 export interface CsvParseOptions {
@@ -37,7 +37,7 @@ export function parseCsvRecords(text: string, options: CsvParseOptions = {}): (s
       quoted = true
       i++
       for (;;) {
-        if (i >= text.length) throw new SqlError('csv', `Unterminated quoted field starting on line ${quoteLine}`)
+        if (i >= text.length) throw sqlError('csv', 'csv_unterminated_quote', { line: quoteLine })
         const q = text.charAt(i)
         if (q === '"') {
           if (text.charAt(i + 1) === '"') {
@@ -54,7 +54,7 @@ export function parseCsvRecords(text: string, options: CsvParseOptions = {}): (s
       }
       const next = text.charAt(i)
       if (i < text.length && next !== delimiter && next !== '\n' && next !== '\r') {
-        throw new SqlError('csv', `Unexpected character '${next}' after closing quote on line ${line}`)
+        throw sqlError('csv', 'csv_unexpected_after_quote', { char: next, line })
       }
       continue
     }
@@ -135,14 +135,14 @@ function uniqueHeaders(raw: (string | null)[]): string[] {
 export function csvToTable(name: string, text: string, options: CsvParseOptions = {}): Table {
   const records = parseCsvRecords(text, options)
   const header = records[0]
-  if (!header) throw new SqlError('csv', 'CSV file is empty: a header row is required')
+  if (!header) throw sqlError('csv', 'csv_empty', {})
   const names = uniqueHeaders(header)
   const width = names.length
   const body = records.slice(1)
 
   body.forEach((record, index) => {
     if (record.length > width) {
-      throw new SqlError('csv', `Record ${index + 2} has ${record.length} fields but the header has ${width}`)
+      throw sqlError('csv', 'csv_field_count', { record: index + 2, fields: record.length, expected: width })
     }
   })
 
