@@ -35,8 +35,9 @@ class Parser {
     let statement: Statement
     if (this.matchKeyword('EXPLAIN')) {
       const start = this.previous().span.start
+      const analyze = this.matchWord('ANALYZE')
       const select = this.parseSelect()
-      statement = { kind: 'explain', statement: select, span: { start, end: select.span.end } }
+      statement = { kind: 'explain', analyze, statement: select, span: { start, end: select.span.end } }
     } else {
       statement = this.parseSelect()
     }
