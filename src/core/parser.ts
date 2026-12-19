@@ -9,7 +9,7 @@ import type {
   Statement,
   TableRef,
 } from './ast'
-import { SqlError } from './errors'
+import { sqlError, type ErrorCode, type ErrorParamsByCode, type FoundToken, type SqlError } from './errors'
 import { tokenize, type Token } from './lexer'
 import type { Span } from './types'
 
@@ -31,7 +31,7 @@ class Parser {
   }
 
   parseStatement(): Statement {
-    if (this.peek().type === 'eof') throw this.error('Empty query: expected SELECT', this.peek())
+    if (this.peek().type === 'eof') throw this.error('empty_query', {}, this.peek())
     let statement: Statement
     if (this.matchKeyword('EXPLAIN')) {
       const start = this.previous().span.start
@@ -42,7 +42,7 @@ class Parser {
     }
     this.matchPunct(';')
     const next = this.peek()
-    if (next.type !== 'eof') throw this.error(`Unexpected ${describe(next)} after end of statement`, next)
+    if (next.type !== 'eof') throw this.error('unexpected_after_statement', found(next), next)
     return statement
   }
 
@@ -125,7 +125,7 @@ class Parser {
   private parseAlias(): string | null {
     if (this.matchKeyword('AS')) {
       const tok = this.peek()
-      if (tok.type !== 'identifier' && tok.type !== 'string') throw this.error(`Expected alias after AS but found ${describe(tok)}`, tok)
+      if (tok.type !== 'identifier' && tok.type !== 'string') throw this.error('expected_alias', found(tok), tok)
       this.advance()
       return tok.value
     }
@@ -135,7 +135,7 @@ class Parser {
 
   private parseTableRef(): TableRef {
     const tok = this.peek()
-    if (tok.type !== 'identifier') throw this.error(`Expected table name but found ${describe(tok)}`, tok)
+    if (tok.type !== 'identifier') throw this.error('expected_table_name', found(tok), tok)
     this.advance()
     const alias = this.parseAlias()
     return { name: tok.value, alias, span: { start: tok.span.start, end: this.previous().span.end } }
@@ -180,7 +180,7 @@ class Parser {
     if (this.matchWord('NULLS')) {
       if (this.matchWord('FIRST')) nullsFirst = true
       else if (this.matchWord('LAST')) nullsFirst = false
-      else throw this.error(`Expected FIRST or LAST after NULLS but found ${describe(this.peek())}`, this.peek())
+      else throw this.error('expected_nulls_order', found(this.peek()), this.peek())
     }
     return { expr, desc, nullsFirst }
   }
@@ -188,7 +188,7 @@ class Parser {
   private parseNonNegativeInteger(clause: string): number {
     const tok = this.peek()
     if (tok.type !== 'number' || !/^\d+$/.test(tok.value)) {
-      throw this.error(`${clause} expects a non-negative integer but found ${describe(tok)}`, tok)
+      throw this.error('expected_non_negative_integer', { clause, ...found(tok) }, tok)
     }
     this.advance()
     return Number(tok.value)
@@ -332,8 +332,8 @@ class Parser {
       default:
         break
     }
-    if (tok.type === 'keyword' && tok.value === 'SELECT') throw this.error('Subqueries are not supported', tok)
-    throw this.error(`Expected an expression but found ${describe(tok)}`, tok)
+    if (tok.type === 'keyword' && tok.value === 'SELECT') throw this.error('subqueries_not_supported', {}, tok)
+    throw this.error('expected_expression', found(tok), tok)
   }
 
   private parseIdentifierExpr(): Expr {
@@ -343,7 +343,7 @@ class Parser {
     }
     if (this.matchPunct('.')) {
       const second = this.peek()
-      if (second.type !== 'identifier') throw this.error(`Expected column name after '${first.value}.' but found ${describe(second)}`, second)
+      if (second.type !== 'identifier') throw this.error('expected_column_name', { qualifier: first.value, ...found(second) }, second)
       this.advance()
       return { kind: 'column', table: first.value, name: second.value, span: { start: first.span.start, end: second.span.end } }
     }
@@ -358,7 +358,7 @@ class Parser {
     let args: Expr[] = []
     const tok = this.peek()
     if (tok.type === 'operator' && tok.value === '*') {
-      if (name !== 'COUNT') throw this.error(`'*' is only allowed in COUNT(*), not ${name}()`, tok)
+      if (name !== 'COUNT') throw this.error('star_outside_count', { name }, tok)
       this.advance()
       star = true
     } else if (!(tok.type === 'punctuation' && tok.value === ')')) {
@@ -373,7 +373,7 @@ class Parser {
     const start = this.advance().span.start
     let operand: Expr | null = null
     const next = this.peek()
-    if (next.type === 'keyword' && next.value === 'END') throw this.error('Expected WHEN in CASE expression but found keyword END', next)
+    if (next.type === 'keyword' && next.value === 'END') throw this.error('expected_when', found(next), next)
     if (!(next.type === 'keyword' && next.value === 'WHEN')) operand = this.parseExpr()
     const whens: { when: Expr; then: Expr }[] = []
     while (this.matchKeyword('WHEN')) {
@@ -382,7 +382,7 @@ class Parser {
       const then = this.parseExpr()
       whens.push({ when, then })
     }
-    if (whens.length === 0) throw this.error(`Expected WHEN in CASE expression but found ${describe(this.peek())}`, this.peek())
+    if (whens.length === 0) throw this.error('expected_when', found(this.peek()), this.peek())
     const elseExpr = this.matchKeyword('ELSE') ? this.parseExpr() : null
     const end = this.expectKeyword('END').span.end
     return { kind: 'case', operand, whens, else: elseExpr, span: { start, end } }
@@ -445,19 +445,19 @@ class Parser {
 
   private expectKeyword(keyword: string): Token {
     const tok = this.peek()
-    if (!this.matchKeyword(keyword)) throw this.error(`Expected ${keyword} but found ${describe(tok)}`, tok)
+    if (!this.matchKeyword(keyword)) throw this.error('expected_keyword', { expected: keyword, ...found(tok) }, tok)
     return tok
   }
 
   private expectPunct(value: string): Token {
     const tok = this.peek()
-    if (!this.matchPunct(value)) throw this.error(`Expected '${value}' but found ${describe(tok)}`, tok)
+    if (!this.matchPunct(value)) throw this.error('expected_punctuation', { expected: value, ...found(tok) }, tok)
     return tok
   }
 
-  private error(message: string, tok: Token): SqlError {
+  private error<C extends ErrorCode>(code: C, params: ErrorParamsByCode[C], tok: Token): SqlError {
     const span: Span = tok.type === 'eof' ? { start: tok.span.start, end: tok.span.start + 1 } : tok.span
-    return new SqlError('syntax', message, span, this.source)
+    return sqlError('syntax', code, params, span, this.source)
   }
 }
 
@@ -465,15 +465,7 @@ function binary(op: BinaryOperator, left: Expr, right: Expr): Expr {
   return { kind: 'binary', op, left, right, span: { start: left.span.start, end: right.span.end } }
 }
 
-function describe(tok: Token): string {
-  switch (tok.type) {
-    case 'eof':
-      return 'end of input'
-    case 'keyword':
-      return `keyword ${tok.value}`
-    case 'string':
-      return `string '${tok.value}'`
-    default:
-      return `'${tok.value}'`
-  }
+function found(tok: Token): FoundToken {
+  const foundType = tok.type === 'eof' ? 'end' : tok.type === 'keyword' || tok.type === 'string' ? tok.type : 'token'
+  return { foundType, found: tok.type === 'eof' ? '' : tok.value }
 }

@@ -1,4 +1,4 @@
-import { SqlError } from './errors'
+import { sqlError, type ErrorCode, type ErrorParamsByCode } from './errors'
 import type { Span } from './types'
 
 export type TokenType =
@@ -46,8 +46,8 @@ export function tokenize(source: string, options: TokenizeOptions = {}): Token[]
   const tokens: Token[] = []
   let i = 0
 
-  const fail = (message: string, start: number, end: number): void => {
-    if (!tolerant) throw new SqlError('syntax', message, { start, end }, source)
+  const fail = <C extends ErrorCode>(code: C, params: ErrorParamsByCode[C], start: number, end: number): void => {
+    if (!tolerant) throw sqlError('syntax', code, params, { start, end }, source)
     tokens.push({ type: 'error', value: source.slice(start, end), span: { start, end } })
   }
 
@@ -70,7 +70,7 @@ export function tokenize(source: string, options: TokenizeOptions = {}): Token[]
       const close = source.indexOf('*/', i + 2)
       if (close === -1) {
         i = source.length
-        fail('Unterminated block comment', start, start + 2)
+        fail('unterminated_block_comment', {}, start, start + 2)
         continue
       }
       i = close + 2
@@ -96,7 +96,7 @@ export function tokenize(source: string, options: TokenizeOptions = {}): Token[]
       }
       if (isIdentStart(source.charAt(i))) {
         while (isIdentPart(source.charAt(i))) i++
-        fail(`Invalid number '${source.slice(start, i)}'`, start, i)
+        fail('invalid_number', { text: source.slice(start, i) }, start, i)
         continue
       }
       tokens.push({ type: 'number', value: source.slice(start, i), span: { start, end: i } })
@@ -107,7 +107,7 @@ export function tokenize(source: string, options: TokenizeOptions = {}): Token[]
       const result = readQuoted(source, i, "'")
       if (result === null) {
         i = source.length
-        fail('Unterminated string literal', start, start + 1)
+        fail('unterminated_string', {}, start, start + 1)
         continue
       }
       i = result.end
@@ -119,12 +119,12 @@ export function tokenize(source: string, options: TokenizeOptions = {}): Token[]
       const result = readQuoted(source, i, c)
       if (result === null) {
         i = source.length
-        fail('Unterminated quoted identifier', start, start + 1)
+        fail('unterminated_quoted_identifier', {}, start, start + 1)
         continue
       }
       i = result.end
       if (result.value.length === 0) {
-        fail('Quoted identifier cannot be empty', start, i)
+        fail('empty_quoted_identifier', {}, start, i)
         continue
       }
       tokens.push({ type: 'identifier', value: result.value, span: { start, end: i } })
@@ -157,7 +157,7 @@ export function tokenize(source: string, options: TokenizeOptions = {}): Token[]
     }
 
     i++
-    fail(`Unexpected character '${c}'`, start, i)
+    fail('unexpected_character', { char: c }, start, i)
   }
 
   tokens.push({ type: 'eof', value: '', span: { start: source.length, end: source.length } })

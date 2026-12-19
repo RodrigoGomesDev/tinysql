@@ -52,6 +52,26 @@ db.loadCsv('movies.csv', csvText)
 const { columns, rows, elapsedMs, plan } = db.query('SELECT genre, COUNT(*) FROM movies GROUP BY genre')
 ```
 
+### Errors
+
+Everything the engine rejects is thrown as a `SqlError` with a `kind` (`syntax`, `semantic`, `runtime` or `csv`), an English `message`, and, when the position is known, `line`, `column`, `span` and a caret `excerpt` (`error.format()` puts them together). Each error also has a stable `code` and its `params`, so an application can write its own message, for example in another language, and fall back to `message` for codes it doesn't handle:
+
+```ts
+import { SqlError } from './src/core'
+
+try {
+  db.query('SELECT titel FROM movies')
+} catch (error) {
+  if (error instanceof SqlError) {
+    error.code    // 'unknown_column'
+    error.params  // { name: 'titel', suggestion: 'title' }
+    error.message // "Unknown column 'titel'. Did you mean 'title'?"
+  }
+}
+```
+
+The codes and the parameters of each one are listed in `ErrorParamsByCode` (`src/core/errors.ts`), and `ERROR_MESSAGES` has the English text for every code. Parser errors describe what was found with `foundType` (`end`, `keyword`, `string` or `token`) and `found`.
+
 `src/ui` is the React app built on top of it.
 
 ## Supported SQL
@@ -111,7 +131,7 @@ npm test           # run the suite once
 npm run coverage   # with a coverage report for src/core
 ```
 
-The engine has 237 tests (Vitest) with about 97% statement coverage of `src/core`. They cover:
+The engine has 290 tests (Vitest) with about 98% statement coverage of `src/core`. They cover:
 
 - the lexer and parser, including operator precedence and every syntax error path, with line/column checks;
 - CSV parsing (quotes, embedded newlines, CRLF, BOM) and type inference;
@@ -120,7 +140,7 @@ The engine has 237 tests (Vitest) with about 97% statement coverage of `src/core
 - aggregation edge cases (empty input, `NULL` groups, aliases and positions in `GROUP BY`);
 - inner, left, cross, self and three-way joins;
 - each optimizer rule, plus a check that optimized and unoptimized plans return identical results;
-- semantic and runtime errors;
+- semantic and runtime errors, including a code and params check for every error the engine can raise;
 - end-to-end tests that run the whole pipeline on the bundled datasets and compare against plain JavaScript computations.
 
 ## Limitations and possible next steps

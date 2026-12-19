@@ -1,5 +1,5 @@
 import type { Expr, SelectItem, SelectStatement, TableRef } from './ast'
-import { SqlError } from './errors'
+import { sqlError, type ErrorCode, type ErrorParamsByCode, type SqlError } from './errors'
 import { AGGREGATE_FUNCTIONS, SCALAR_FUNCTIONS } from './functions'
 import {
   conjuncts,
@@ -18,7 +18,7 @@ import {
   type PlanNode,
   type SortKey,
 } from './plan'
-import { didYouMean } from './suggest'
+import { closestMatch } from './suggest'
 import type { ColumnType, Span, Table } from './types'
 import { isNumericType } from './values'
 
@@ -122,10 +122,7 @@ class Planner {
             return columnRef(agg.column)
           }
           if (sub.kind === 'column') {
-            throw this.error(
-              `Column '${sub.label}' must appear in the GROUP BY clause or be used in an aggregate function (in ${clause})`,
-              sub.span,
-            )
+            throw this.error('not_grouped', { column: sub.label, clause }, sub.span)
           }
           return undefined
         })
@@ -151,7 +148,7 @@ class Planner {
           column = existing.column
         } else {
           if (stmt.distinct) {
-            throw this.error('With SELECT DISTINCT, ORDER BY expressions must appear in the select list', undefined)
+            throw this.error('distinct_order_by', {}, undefined)
           }
           column = this.newColumn(exprToString(key.expr), key.expr.type)
           projected.push({ expr: key.expr, column })
@@ -198,13 +195,13 @@ class Planner {
     const table = this.catalog.getTable(ref.name)
     if (!table) {
       const known = this.catalog.tableNames()
-      const hint = didYouMean(ref.name, known) || (known.length ? `. Available tables: ${known.join(', ')}` : '. No tables are loaded')
-      throw this.error(`Unknown table '${ref.name}'${hint}`, ref.span)
+      const suggestion = closestMatch(ref.name, known)
+      throw this.error('unknown_table', suggestion ? { name: ref.name, suggestion } : { name: ref.name, available: known.join(', ') }, ref.span)
     }
     const alias = ref.alias ?? table.name
     const key = alias.toLowerCase()
     if (aliases.has(key)) {
-      throw this.error(`Table name '${alias}' is used more than once in FROM; give it a distinct alias`, ref.span)
+      throw this.error('duplicate_table_name', { name: alias }, ref.span)
     }
     aliases.add(key)
     const tableColumns: Column[] = table.columns.map((c) => ({
@@ -224,9 +221,9 @@ class Planner {
       if (item.kind === 'star') {
         const cols = item.table === null ? scope : scope.filter((c) => c.qualifier?.toLowerCase() === item.table?.toLowerCase())
         if (item.table !== null && cols.length === 0) {
-          throw this.error(`Unknown table or alias '${item.table}' in '${item.table}.*'`, item.span)
+          throw this.error('unknown_star_qualifier', { name: item.table }, item.span)
         }
-        if (cols.length === 0) throw this.error("'SELECT *' requires a FROM clause", item.span)
+        if (cols.length === 0) throw this.error('star_without_from', {}, item.span)
         return cols.map((c) => ({ expr: columnRef(c), name: c.name, alias: null }))
       }
       const expr = this.bind(item.expr, ctx)
@@ -241,7 +238,7 @@ class Planner {
   private matchOutput(expr: Expr, items: { name: string; alias: string | null }[]): number | undefined {
     if (expr.kind === 'literal' && typeof expr.value === 'number') {
       if (!Number.isInteger(expr.value) || expr.value < 1 || expr.value > items.length) {
-        throw this.error(`ORDER BY position ${expr.value} is not in the select list (1..${items.length})`, expr.span)
+        throw this.error('order_by_position_out_of_range', { position: expr.value, count: items.length }, expr.span)
       }
       return expr.value - 1
     }
@@ -256,16 +253,16 @@ class Planner {
     if (expr.kind === 'literal' && typeof expr.value === 'number') {
       const item = items[expr.value - 1]
       if (!item || !Number.isInteger(expr.value)) {
-        throw this.error(`GROUP BY position ${expr.value} is not in the select list (1..${items.length})`, expr.span)
+        throw this.error('group_by_position_out_of_range', { position: expr.value, count: items.length }, expr.span)
       }
-      if (containsAggregate(item.expr)) throw this.error('Cannot GROUP BY an aggregate expression', expr.span)
+      if (containsAggregate(item.expr)) throw this.error('group_by_aggregate', {}, expr.span)
       return item.expr
     }
     if (expr.kind === 'column' && expr.table === null) {
       const inScope = scope.some((c) => c.name.toLowerCase() === expr.name.toLowerCase())
       const item = items.find((i) => i.alias?.toLowerCase() === expr.name.toLowerCase())
       if (!inScope && item) {
-        if (containsAggregate(item.expr)) throw this.error('Cannot GROUP BY an aggregate expression', expr.span)
+        if (containsAggregate(item.expr)) throw this.error('group_by_aggregate', {}, expr.span)
         return item.expr
       }
     }
@@ -335,17 +332,17 @@ class Planner {
     const name = expr.name
     if (AGGREGATE_FUNCTIONS.has(name)) {
       if (!ctx.allowAggregates) {
-        throw this.error(`Aggregate function ${name}() is not allowed in ${ctx.clause}`, expr.span)
+        throw this.error('aggregate_not_allowed', { name, clause: ctx.clause }, expr.span)
       }
-      if (insideAggregate) throw this.error(`Aggregate function calls cannot be nested`, expr.span)
+      if (insideAggregate) throw this.error('nested_aggregate', {}, expr.span)
       const fn = name as AggregateFn
       if (expr.star) return { kind: 'aggregate', fn, arg: null, distinct: false, type: 'integer', span: expr.span }
       if (expr.args.length !== 1) {
-        throw this.error(`${name}() takes exactly 1 argument but got ${expr.args.length}`, expr.span)
+        throw this.error('aggregate_argument_count', { name, count: expr.args.length }, expr.span)
       }
       const arg = this.bind(expr.args[0] as Expr, ctx, true)
       if ((fn === 'SUM' || fn === 'AVG') && !isNumericType(arg.type) && arg.type !== 'null') {
-        throw this.error(`${name}() expects a numeric argument but '${exprToString(arg)}' is ${arg.type}`, expr.span)
+        throw this.error('aggregate_not_numeric', { name, expression: exprToString(arg), type: arg.type }, expr.span)
       }
       return { kind: 'aggregate', fn, arg, distinct: expr.distinct, type: aggregateType(fn, arg.type), span: expr.span }
     }
@@ -353,17 +350,12 @@ class Planner {
     const fn = SCALAR_FUNCTIONS[name]
     if (!fn) {
       const known = [...Object.keys(SCALAR_FUNCTIONS), ...AGGREGATE_FUNCTIONS]
-      throw this.error(`Unknown function ${name}()${didYouMean(name, known)}`, expr.span)
+      throw this.error('unknown_function', { name, suggestion: closestMatch(name, known) }, expr.span)
     }
-    if (expr.distinct) throw this.error(`DISTINCT is only allowed inside aggregate functions, not ${name}()`, expr.span)
+    if (expr.distinct) throw this.error('distinct_outside_aggregate', { name }, expr.span)
     if (expr.args.length < fn.minArgs || expr.args.length > fn.maxArgs) {
-      const expected =
-        fn.minArgs === fn.maxArgs
-          ? `${fn.minArgs}`
-          : fn.maxArgs === Infinity
-            ? `at least ${fn.minArgs}`
-            : `${fn.minArgs} to ${fn.maxArgs}`
-      throw this.error(`${name}() takes ${expected} argument${expected === '1' || expected === 'at least 1' ? '' : 's'} but got ${expr.args.length}`, expr.span)
+      const max = fn.maxArgs === Infinity ? undefined : fn.maxArgs
+      throw this.error('function_argument_count', { name, min: fn.minArgs, max, count: expr.args.length }, expr.span)
     }
     const args = expr.args.map((a) => this.bind(a, ctx, insideAggregate))
     return { kind: 'call', name, args, type: fn.returnType(args.map((a) => a.type)), span: expr.span }
@@ -376,11 +368,11 @@ class Planner {
       const ofTable = scope.filter((c) => c.qualifier?.toLowerCase() === ltable)
       if (ofTable.length === 0) {
         const qualifiers = [...new Set(scope.map((c) => c.qualifier).filter((q): q is string => q !== null))]
-        throw this.error(`Unknown table or alias '${table}'${didYouMean(table, qualifiers)}`, span)
+        throw this.error('unknown_qualifier', { name: table, suggestion: closestMatch(table, qualifiers) }, span)
       }
       const match = ofTable.find((c) => c.name.toLowerCase() === lname)
       if (!match) {
-        throw this.error(`Table '${table}' has no column '${name}'${didYouMean(name, ofTable.map((c) => c.name))}`, span)
+        throw this.error('unknown_table_column', { table, name, suggestion: closestMatch(name, ofTable.map((c) => c.name)) }, span)
       }
       return match
     }
@@ -388,18 +380,18 @@ class Planner {
     if (matches.length === 1) return matches[0] as Column
     if (matches.length > 1) {
       const options = matches.map((c) => `${c.qualifier ?? ''}.${c.name}`).join(', ')
-      throw this.error(`Column '${name}' is ambiguous; qualify it as one of: ${options}`, span)
+      throw this.error('ambiguous_column', { name, options }, span)
     }
-    if (scope.length === 0) throw this.error(`Unknown column '${name}' (the query has no FROM clause)`, span)
-    throw this.error(`Unknown column '${name}'${didYouMean(name, new Set(scope.map((c) => c.name)))}`, span)
+    if (scope.length === 0) throw this.error('unknown_column_no_from', { name }, span)
+    throw this.error('unknown_column', { name, suggestion: closestMatch(name, new Set(scope.map((c) => c.name))) }, span)
   }
 
   private newColumn(name: string, type: ColumnType): Column {
     return { id: `$${++this.nextId}`, name, qualifier: null, type }
   }
 
-  private error(message: string, span: Span | undefined): SqlError {
-    return new SqlError('semantic', message, span, this.source)
+  private error<C extends ErrorCode>(code: C, params: ErrorParamsByCode[C], span: Span | undefined): SqlError {
+    return sqlError('semantic', code, params, span, this.source)
   }
 }
 
