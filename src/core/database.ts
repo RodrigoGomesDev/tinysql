@@ -69,22 +69,29 @@ export class Database implements Catalog {
     const logical = planSelect(select, this, sql)
     const { plan, applied } = optimize(logical.root, options.optimizer)
 
-    if (statement.kind === 'explain') {
-      const text = formatPlan(describePlan(plan))
-      return {
-        columns: [{ name: 'plan', type: 'text' }],
-        rows: text.split('\n').map((line) => [line]),
+    if (statement.kind === 'explain' && !statement.analyze) {
+      return explainResult(formatPlan(describePlan(plan)), {
         elapsedMs: performance.now() - started,
         plan: { logical: describePlan(logical.root), optimized: describePlan(plan), optimizations: applied },
-      }
+      })
     }
 
     const { rows, stats } = execute(plan, sql)
+    const elapsedMs = performance.now() - started
+    const planInfo = { logical: describePlan(logical.root), optimized: describePlan(plan, stats), optimizations: applied }
+
+    if (statement.kind === 'explain') {
+      const lines = [formatPlan(planInfo.optimized)]
+      if (applied.length > 0) lines.push('', 'Optimizations:', ...applied.map((a) => `  - ${a}`))
+      lines.push('', `Rows returned: ${rows.length}`, `Execution time: ${elapsedMs.toFixed(3)} ms`)
+      return explainResult(lines.join('\n'), { elapsedMs, plan: planInfo })
+    }
+
     return {
       columns: logical.columns.map((c) => ({ name: c.name, type: c.type })),
       rows,
-      elapsedMs: performance.now() - started,
-      plan: { logical: describePlan(logical.root), optimized: describePlan(plan, stats), optimizations: applied },
+      elapsedMs,
+      plan: planInfo,
     }
   }
 
@@ -95,6 +102,14 @@ export class Database implements Catalog {
     const logical = planSelect(select, this, sql)
     const { plan, applied } = optimize(logical.root, options.optimizer)
     return { logical: describePlan(logical.root), optimized: describePlan(plan), optimizations: applied }
+  }
+}
+
+function explainResult(text: string, rest: Omit<QueryResult, 'columns' | 'rows'>): QueryResult {
+  return {
+    columns: [{ name: 'plan', type: 'text' }],
+    rows: text.split('\n').map((line) => [line]),
+    ...rest,
   }
 }
 
