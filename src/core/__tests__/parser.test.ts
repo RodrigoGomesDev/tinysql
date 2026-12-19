@@ -82,7 +82,20 @@ describe('parser: statement structure', () => {
   })
 
   test('wraps EXPLAIN statements', () => {
-    expect(parse('EXPLAIN SELECT 1')).toMatchObject({ kind: 'explain', statement: { kind: 'select' } })
+    expect(parse('EXPLAIN SELECT 1')).toMatchObject({ kind: 'explain', analyze: false, statement: { kind: 'select' } })
+  })
+
+  test('marks EXPLAIN ANALYZE, in any letter case', () => {
+    expect(parse('EXPLAIN ANALYZE SELECT 1')).toMatchObject({ kind: 'explain', analyze: true, statement: { kind: 'select' } })
+    expect(parse('explain analyze select 1')).toMatchObject({ kind: 'explain', analyze: true })
+  })
+
+  test('still accepts analyze as a column name after EXPLAIN', () => {
+    expect(parse('EXPLAIN SELECT analyze FROM t')).toMatchObject({ kind: 'explain', analyze: false })
+  })
+
+  test('rejects EXPLAIN ANALYZE without a SELECT', () => {
+    expect(() => parse('EXPLAIN ANALYZE')).toThrow()
   })
 })
 

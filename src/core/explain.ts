@@ -95,7 +95,7 @@ function describe(node: PlanNode): Omit<ExplainNode, 'children' | 'rows'> {
   }
 }
 
-/** Indented text rendering, used by `EXPLAIN SELECT ...` and handy in tests. */
+/** Indented text rendering, used by `EXPLAIN [ANALYZE] SELECT ...` and handy in tests. */
 export function formatPlan(node: ExplainNode, indent = ''): string {
   const rows = node.rows !== undefined ? `  (rows=${node.rows})` : ''
   const lines = [`${indent}${node.operator} ${node.title}`.trimEnd() + rows]

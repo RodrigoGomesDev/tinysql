@@ -59,6 +59,8 @@ export interface SelectStatement {
 
 export interface ExplainStatement {
   kind: 'explain'
+  /** `EXPLAIN ANALYZE` runs the query and reports the rows each operator produced. */
+  analyze: boolean
   statement: SelectStatement
   span: Span
 }

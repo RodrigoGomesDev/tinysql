@@ -91,6 +91,18 @@ ORDER BY runtime_min DESC
 LIMIT 15;`,
   },
   {
+    title: 'Where the rows go',
+    description: 'EXPLAIN ANALYZE: row counts for every operator',
+    sql: `EXPLAIN ANALYZE
+SELECT m.title, COUNT(*) AS votes
+FROM movies m
+JOIN ratings r ON r.movie_id = m.id
+WHERE m.year >= 2000
+GROUP BY m.title
+ORDER BY votes DESC
+LIMIT 5;`,
+  },
+  {
     title: 'Busiest raters',
     description: 'DISTINCT counts and MIN / MAX over dates',
     sql: `SELECT user_id,
