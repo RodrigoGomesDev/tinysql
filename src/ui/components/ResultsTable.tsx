@@ -7,6 +7,13 @@ export function ResultsTable({ result }: { result: QueryResult }) {
   if (rows.length === 0) {
     return <p className="px-5 py-10 text-center text-sm text-muted">The query returned no rows.</p>
   }
+  if (result.explain) {
+    return (
+      <pre className="scrollbar-thin max-h-[28rem] overflow-auto px-4 py-4 font-mono text-[12px] leading-5 text-text sm:px-5">
+        {rows.map((row) => row[0]).join('\n')}
+      </pre>
+    )
+  }
   const visible = rows.length > MAX_RENDERED_ROWS ? rows.slice(0, MAX_RENDERED_ROWS) : rows
   const numeric = columns.map((c) => c.type === 'integer' || c.type === 'float')
 

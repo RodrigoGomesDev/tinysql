@@ -26,6 +26,12 @@ export const KEYWORDS = new Set([
   'CROSS', 'ON', 'EXPLAIN',
 ])
 
+/** `name` as it has to be written in a query: quoted when it is a keyword or not a plain word. */
+export function quoteIdentifier(name: string): string {
+  const plain = name !== '' && isIdentStart(name.charAt(0)) && [...name].every(isIdentPart) && !KEYWORDS.has(name.toUpperCase())
+  return plain ? name : `"${name.replace(/"/g, '""')}"`
+}
+
 const OPERATORS = ['<>', '!=', '<=', '>=', '||', '=', '<', '>', '+', '-', '*', '/', '%']
 const PUNCTUATION = new Set(['(', ')', ',', '.', ';'])
 
@@ -38,8 +44,8 @@ export interface TokenizeOptions {
 }
 
 const isDigit = (c: string) => c >= '0' && c <= '9'
-const isIdentStart = (c: string) => /[A-Za-z_]/.test(c)
-const isIdentPart = (c: string) => /[A-Za-z0-9_$]/.test(c)
+const isIdentStart = (c: string) => /[\p{L}_]/u.test(c)
+const isIdentPart = (c: string) => /[\p{L}\p{M}\p{N}_$]/u.test(c)
 
 export function tokenize(source: string, options: TokenizeOptions = {}): Token[] {
   const tolerant = options.tolerant ?? false
@@ -138,7 +144,7 @@ export function tokenize(source: string, options: TokenizeOptions = {}): Token[]
       tokens.push(
         KEYWORDS.has(upper)
           ? { type: 'keyword', value: upper, span: { start, end: i } }
-          : { type: 'identifier', value: word, span: { start, end: i } },
+          : { type: 'identifier', value: word.normalize('NFC'), span: { start, end: i } },
       )
       continue
     }

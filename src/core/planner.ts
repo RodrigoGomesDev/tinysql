@@ -20,7 +20,7 @@ import {
 } from './plan'
 import { closestMatch } from './suggest'
 import type { ColumnType, Span, Table } from './types'
-import { isNumericType } from './values'
+import { isNumericType, unifyTypes } from './values'
 
 export interface Catalog {
   getTable(name: string): Table | undefined
@@ -37,6 +37,8 @@ interface BindContext {
   /** Clause name used in error messages, e.g. "WHERE". */
   clause: string
   allowAggregates: boolean
+  /** Select aliases visible to the clause when no input column has the name. */
+  aliases?: Map<string, BoundExpr>
 }
 
 /** Translates a parsed SELECT into a tree of logical operators with every name resolved. */
@@ -65,7 +67,8 @@ class Planner {
 
     const items = this.bindSelectItems(stmt.items, scope)
     const aggCtx: BindContext = { scope, clause: 'HAVING', allowAggregates: true }
-    let having = stmt.having ? this.bind(stmt.having, aggCtx) : null
+    const aliases = new Map(items.flatMap((i) => (i.alias === null ? [] : [[i.alias.toLowerCase(), i.expr] as const])))
+    let having = stmt.having ? this.bind(stmt.having, { ...aggCtx, aliases }) : null
 
     // ORDER BY may name output aliases/positions, or arbitrary expressions over the input.
     type PendingKey = { output: number } | { expr: BoundExpr }
@@ -234,7 +237,7 @@ class Planner {
     })
   }
 
-  /** Resolves an ORDER BY item that refers to an output column by alias or 1-based position. */
+  /** Resolves an ORDER BY item that refers to an output column by name or 1-based position. */
   private matchOutput(expr: Expr, items: { name: string; alias: string | null }[]): number | undefined {
     if (expr.kind === 'literal' && typeof expr.value === 'number') {
       if (!Number.isInteger(expr.value) || expr.value < 1 || expr.value > items.length) {
@@ -245,6 +248,9 @@ class Planner {
     if (expr.kind === 'column' && expr.table === null) {
       const index = items.findIndex((i) => i.alias !== null && i.alias.toLowerCase() === expr.name.toLowerCase())
       if (index !== -1) return index
+      // A selected column also wins over an ambiguous name in the input, if only one is called that.
+      const named = items.flatMap((i, at) => (i.name.toLowerCase() === expr.name.toLowerCase() ? [at] : []))
+      if (named.length === 1) return named[0]
     }
     return undefined
   }
@@ -277,6 +283,9 @@ class Planner {
       case 'literal':
         return { kind: 'literal', value: expr.value, type: literalType(expr.value) }
       case 'column': {
+        const name = expr.name.toLowerCase()
+        const aliased = expr.table === null && !insideAggregate ? ctx.aliases?.get(name) : undefined
+        if (aliased && !ctx.scope.some((c) => c.name.toLowerCase() === name)) return aliased
         const column = this.resolveColumn(expr.table, expr.name, expr.span, ctx.scope)
         return { ...columnRef(column), span: expr.span }
       }
@@ -320,7 +329,7 @@ class Planner {
       case 'case': {
         const whens = expr.whens.map((w) => ({ when: b(w.when), then: b(w.then) }))
         const elseExpr = expr.else ? b(expr.else) : null
-        const type = [...whens.map((w) => w.then.type), elseExpr?.type].find((t) => t !== undefined && t !== 'null') ?? 'null'
+        const type = unifyTypes([...whens.map((w) => w.then.type), elseExpr?.type])
         return { kind: 'case', operand: expr.operand ? b(expr.operand) : null, whens, else: elseExpr, type }
       }
       case 'call':

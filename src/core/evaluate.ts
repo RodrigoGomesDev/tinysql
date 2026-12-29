@@ -93,9 +93,11 @@ export function compileExpr(expr: BoundExpr, schema: readonly Column[], source?:
           const v = operand(row)
           const lo = low(row)
           const hi = high(row)
-          if (v === null || lo === null || hi === null) return null
-          const inside = compareValues(v, lo) >= 0 && compareValues(v, hi) <= 0
-          return inside !== e.negated
+          // `v >= lo AND v <= hi` in three-valued logic: one failing bound decides it.
+          const above = v === null || lo === null ? null : compareValues(v, lo) >= 0
+          const below = v === null || hi === null ? null : compareValues(v, hi) <= 0
+          if (above === false || below === false) return e.negated
+          return above === null || below === null ? null : !e.negated
         }
       }
       case 'case': {

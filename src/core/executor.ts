@@ -119,7 +119,7 @@ function* join(
   const combined = [...leftSchema, ...rightSchema]
   const residual = node.residual ? compileExpr(node.residual, combined, source) : null
   const nullRight: Row = rightSchema.map(() => null)
-  const matches = (l: Row, r: Row) => !residual || truthy(residual([...l, ...r]))
+  let matches = (l: Row, r: Row) => !residual || truthy(residual([...l, ...r]))
 
   if (node.leftKeys.length === 0) {
     const rightRows = [...child(node.right)]
@@ -138,6 +138,12 @@ function* join(
   // Hash join: build on the right input, probe with the left one.
   const leftKeys = node.leftKeys.map((k) => compileExpr(k, leftSchema, source))
   const rightKeys = node.rightKeys.map((k) => compileExpr(k, rightSchema, source))
+  // Buckets are coarse (numeric text hashes like a number), so each candidate is
+  // confirmed with the comparison `=` uses: '07' matches 7 but not '7'.
+  const rest = matches
+  matches = (l, r) =>
+    leftKeys.every((k, i) => compareValues(k(l) as Exclude<Value, null>, (rightKeys[i] as Evaluator)(r) as Exclude<Value, null>) === 0) &&
+    rest(l, r)
   const table = new Map<string, Row[]>()
   for (const r of child(node.right)) {
     const values = rightKeys.map((k) => normalizeKey(k(r)))
@@ -160,9 +166,10 @@ function* join(
   }
 }
 
-/** Numeric strings hash like numbers so `'7' = 7` joins the same way it compares. */
+/** Numeric strings hash like numbers, so values that can compare equal share a bucket. */
 function normalizeKey(value: Value): Value {
   if (typeof value === 'string') {
+    if (value === 'true' || value === 'false') return value === 'true' ? 1 : 0
     const n = toNumber(value)
     return n !== undefined ? n : value
   }
@@ -173,6 +180,20 @@ function normalizeKey(value: Value): Value {
 interface Accumulator {
   add(value: Value): void
   result(): Value
+}
+
+/** Neumaier summation: carries the low-order bits a plain running sum would drop. */
+function compensatedSum(): { add(x: number): void; value(): number } {
+  let sum = 0
+  let lost = 0
+  return {
+    add: (x) => {
+      const next = sum + x
+      lost += Math.abs(sum) >= Math.abs(x) ? sum - next + x : x - next + sum
+      sum = next
+    },
+    value: () => (Number.isFinite(sum) ? sum + lost : sum),
+  }
 }
 
 function createAccumulator(spec: AggregateSpec, source?: string): Accumulator {
@@ -190,25 +211,18 @@ function createAccumulator(spec: AggregateSpec, source?: string): Accumulator {
         result: () => count,
       }
     }
-    case 'SUM': {
-      let sum: number | null = null
-      return {
-        add: (v) => {
-          if (v !== null) sum = (sum ?? 0) + numeric(v)
-        },
-        result: () => sum,
-      }
-    }
+    case 'SUM':
     case 'AVG': {
-      let sum = 0
+      const average = spec.fn === 'AVG'
+      const total = compensatedSum()
       let n = 0
       return {
         add: (v) => {
           if (v === null) return
-          sum += numeric(v)
+          total.add(numeric(v))
           n++
         },
-        result: () => (n === 0 ? null : sum / n),
+        result: () => (n === 0 ? null : average ? total.value() / n : total.value()),
       }
     }
     case 'MIN':
@@ -231,7 +245,7 @@ function distinctAccumulator(inner: Accumulator): Accumulator {
   return {
     add: (v) => {
       if (v === null) return
-      const key = hashKey([normalizeKey(v)])
+      const key = hashKey([v])
       if (seen.has(key)) return
       seen.add(key)
       inner.add(v)

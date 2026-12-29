@@ -60,14 +60,33 @@ function simplifyLogic(op: 'AND' | 'OR', left: BoundExpr, right: BoundExpr): Bou
   const isBool = (e: BoundExpr, v: boolean) => e.kind === 'literal' && e.value === v
   if (op === 'AND') {
     if (isBool(left, false) || isBool(right, false)) return { kind: 'literal', value: false, type: 'boolean' }
-    if (isBool(left, true)) return right
-    if (isBool(right, true)) return left
+    if (isBool(left, true) && isPredicate(right)) return right
+    if (isBool(right, true) && isPredicate(left)) return left
   } else {
     if (isBool(left, true) || isBool(right, true)) return { kind: 'literal', value: true, type: 'boolean' }
-    if (isBool(left, false)) return right
-    if (isBool(right, false)) return left
+    if (isBool(left, false) && isPredicate(right)) return right
+    if (isBool(right, false) && isPredicate(left)) return left
   }
   return undefined
+}
+
+/** True when the expression can only produce TRUE, FALSE or NULL. */
+function isPredicate(e: BoundExpr): boolean {
+  switch (e.kind) {
+    case 'binary':
+      return ['AND', 'OR', '=', '<>', '<', '<=', '>', '>='].includes(e.op)
+    case 'unary':
+      return e.op === 'NOT'
+    case 'isNull':
+    case 'like':
+    case 'in':
+    case 'between':
+      return true
+    case 'literal':
+      return e.value === null || typeof e.value === 'boolean'
+    default:
+      return false
+  }
 }
 
 function foldPlan(node: PlanNode, applied: string[]): PlanNode {
