@@ -1,10 +1,18 @@
 import { sqlError, type ErrorParamsByCode } from './errors'
 import { callScalar, SCALAR_FUNCTIONS } from './functions'
-import type { BoundExpr, Column } from './plan'
+import type { BoundExpr, Column, SubqueryExpr } from './plan'
 import type { Row, Span, Value } from './types'
 import { compareValues, displayValue, toNumber } from './values'
 
 export type Evaluator = (row: Row) => Value
+
+/** What an expression may need from the run it belongs to. Absent while folding constants. */
+export interface EvalContext {
+  source: string | undefined
+  /** Values of the enclosing queries' columns, inside a subquery. */
+  params: Row
+  subquery(expr: SubqueryExpr, args: Row, operand: Value): Value
+}
 
 type RuntimeFail = <C extends 'negate_non_numeric' | 'operator_not_numeric'>(
   code: C,
@@ -16,7 +24,8 @@ type RuntimeFail = <C extends 'negate_non_numeric' | 'operator_not_numeric'>(
  * Compiles a bound expression into a closure over a fixed input schema. Column ids are
  * resolved to positional indexes once, so per-row evaluation does no lookups.
  */
-export function compileExpr(expr: BoundExpr, schema: readonly Column[], source?: string): Evaluator {
+export function compileExpr(expr: BoundExpr, schema: readonly Column[], context?: EvalContext): Evaluator {
+  const source = context?.source
   const fail: RuntimeFail = (code, params, span) => {
     throw sqlError('runtime', code, params, span, source)
   }
@@ -93,9 +102,11 @@ export function compileExpr(expr: BoundExpr, schema: readonly Column[], source?:
           const v = operand(row)
           const lo = low(row)
           const hi = high(row)
-          if (v === null || lo === null || hi === null) return null
-          const inside = compareValues(v, lo) >= 0 && compareValues(v, hi) <= 0
-          return inside !== e.negated
+          // `v >= lo AND v <= hi` in three-valued logic: one failing bound decides it.
+          const above = v === null || lo === null ? null : compareValues(v, lo) >= 0
+          const below = v === null || hi === null ? null : compareValues(v, hi) <= 0
+          if (above === false || below === false) return e.negated
+          return above === null || below === null ? null : !e.negated
         }
       }
       case 'case': {
@@ -124,6 +135,21 @@ export function compileExpr(expr: BoundExpr, schema: readonly Column[], source?:
             args.map((a) => a(row)),
             e.span,
             source,
+          )
+      }
+      case 'param': {
+        const value = context?.params[e.index] ?? null
+        return () => value
+      }
+      case 'subquery': {
+        if (!context) throw new Error('Internal error: subquery evaluated outside a run')
+        const args = e.args.map(compile)
+        const operand = e.operand ? compile(e.operand) : null
+        return (row) =>
+          context.subquery(
+            e,
+            args.map((a) => a(row)),
+            operand ? operand(row) : null,
           )
       }
       case 'aggregate':

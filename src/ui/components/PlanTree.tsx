@@ -3,6 +3,8 @@ import type { ExplainNode } from '../../core'
 const OPERATOR_LABEL: Record<ExplainNode['operator'], string> = {
   Scan: 'Scan',
   Values: 'Values',
+  Subquery: 'Subquery',
+  CTE: 'CTE',
   Filter: 'Filter',
   Project: 'Project',
   Join: 'Join',
@@ -53,11 +55,13 @@ function PlanCard({ node }: { node: ExplainNode }) {
   const leaf = node.children.length === 0
   return (
     <div className={`w-64 max-w-[80vw] rounded-xl border bg-surface-2 px-4 py-3 shadow-sm sm:w-72 ${leaf ? 'border-accent/40' : 'border-border'}`}>
+      {node.label && <p className="mb-2 border-b border-border pb-2 font-mono text-[11px] leading-4 break-words text-muted">{node.label}</p>}
       <div className="flex items-center justify-between gap-3">
         <span className="text-xs font-semibold tracking-wider text-accent uppercase">{OPERATOR_LABEL[node.operator]}</span>
         {node.rows !== undefined && (
           <span className="rounded-md bg-bg px-1.5 py-0.5 font-mono text-[11px] text-muted tabular-nums">
             {node.rows.toLocaleString('en-US')} {node.rows === 1 ? 'row' : 'rows'}
+            {node.runs !== undefined && ` · ${node.runs.toLocaleString('en-US')} ${node.runs === 1 ? 'run' : 'runs'}`}
           </span>
         )}
       </div>

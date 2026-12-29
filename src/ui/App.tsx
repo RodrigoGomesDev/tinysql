@@ -4,9 +4,10 @@ import { PlanTree } from './components/PlanTree'
 import { ResultsTable } from './components/ResultsTable'
 import { Sidebar } from './components/Sidebar'
 import { SqlEditor } from './components/SqlEditor'
+import { errorSpanFor, previewQuery } from './query'
 import { EXAMPLES, SAMPLE_FILES, type ExampleQuery } from './samples'
 
-type Outcome = { kind: 'result'; result: QueryResult } | { kind: 'error'; message: string; span?: Span | undefined } | null
+type Outcome = { kind: 'result'; result: QueryResult } | { kind: 'error'; message: string; sql: string; span?: Span | undefined } | null
 type Tab = 'results' | 'plan'
 
 function createDatabase(): Database {
@@ -22,8 +23,8 @@ function runQuery(db: Database, sql: string): Outcome {
   try {
     return { kind: 'result', result: db.query(sql) }
   } catch (error) {
-    if (error instanceof SqlError) return { kind: 'error', message: error.format(), span: error.span }
-    return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
+    if (error instanceof SqlError) return { kind: 'error', message: error.format(), sql, span: error.span }
+    return { kind: 'error', message: error instanceof Error ? error.message : String(error), sql }
   }
 }
 
@@ -61,7 +62,7 @@ export function App() {
       }
       setTables(db.listTables())
       if (last) {
-        const query = `SELECT *\nFROM ${last}\nLIMIT 100;`
+        const query = previewQuery(last)
         setSql(query)
         setActiveExample(null)
         setTab('results')
@@ -113,7 +114,7 @@ export function App() {
   }
 
   const previewTable = (name: string) => {
-    const query = `SELECT *\nFROM ${name}\nLIMIT 100;`
+    const query = previewQuery(name)
     setSql(query)
     setActiveExample(null)
     setTab('results')
@@ -126,7 +127,7 @@ export function App() {
   }
 
   const result = outcome?.kind === 'result' ? outcome.result : null
-  const errorSpan = outcome?.kind === 'error' ? outcome.span : undefined
+  const errorSpan = outcome?.kind === 'error' ? errorSpanFor(outcome, sql) : undefined
 
   return (
     <div className="min-h-screen">

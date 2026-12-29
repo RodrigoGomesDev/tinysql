@@ -28,6 +28,24 @@ export type BoundExpr =
   | { kind: 'case'; operand: BoundExpr | null; whens: { when: BoundExpr; then: BoundExpr }[]; else: BoundExpr | null; type: ColumnType }
   | { kind: 'call'; name: string; args: BoundExpr[]; type: ColumnType; span?: Span }
   | { kind: 'aggregate'; fn: AggregateFn; arg: BoundExpr | null; distinct: boolean; type: ColumnType; span?: Span }
+  /** Inside a subquery: the value of an enclosing query's column for the current run. */
+  | { kind: 'param'; index: number; label: string; type: ColumnType }
+  | SubqueryExpr
+
+export interface SubqueryExpr {
+  kind: 'subquery'
+  mode: 'scalar' | 'exists' | 'in'
+  /** Position of the subquery in the statement, shown in EXPLAIN. */
+  number: number
+  plan: PlanNode
+  /** Left side of `IN`. */
+  operand: BoundExpr | null
+  /** Values the subquery reads from the enclosing query, one per `param` index. */
+  args: BoundExpr[]
+  negated: boolean
+  type: ColumnType
+  span?: Span
+}
 
 export interface NamedExpr {
   expr: BoundExpr
@@ -60,6 +78,17 @@ export type PlanNode =
       filter: BoundExpr | null
     }
   | { kind: 'Values' }
+  /** A subquery or CTE in FROM: exposes columns of its input under the alias. */
+  | {
+      kind: 'Derived'
+      input: PlanNode
+      alias: string
+      /** CTE name, when the alias refers to one. */
+      cte: string | null
+      columns: Column[]
+      /** Ids of the input columns, parallel to `columns`. */
+      from: string[]
+    }
   | { kind: 'Filter'; input: PlanNode; predicate: BoundExpr }
   | { kind: 'Project'; input: PlanNode; exprs: NamedExpr[] }
   | {
@@ -79,6 +108,7 @@ export type PlanNode =
 export function schemaOf(node: PlanNode): Column[] {
   switch (node.kind) {
     case 'Scan':
+    case 'Derived':
       return node.columns
     case 'Values':
       return []
@@ -112,7 +142,10 @@ export function subExpressions(expr: BoundExpr): BoundExpr[] {
   switch (expr.kind) {
     case 'literal':
     case 'column':
+    case 'param':
       return []
+    case 'subquery':
+      return [...(expr.operand ? [expr.operand] : []), ...expr.args]
     case 'unary':
     case 'isNull':
       return [expr.operand]
@@ -145,7 +178,10 @@ export function mapExpr(expr: BoundExpr, fn: (e: BoundExpr) => BoundExpr | undef
   switch (expr.kind) {
     case 'literal':
     case 'column':
+    case 'param':
       return expr
+    case 'subquery':
+      return { ...expr, operand: expr.operand ? m(expr.operand) : null, args: expr.args.map(m) }
     case 'unary':
       return { ...expr, operand: m(expr.operand) }
     case 'isNull':
@@ -195,6 +231,10 @@ export function exprKey(expr: BoundExpr): string {
       return `lit(${JSON.stringify(expr.value)})`
     case 'column':
       return `col(${expr.id})`
+    case 'param':
+      return `param(${expr.index})`
+    case 'subquery':
+      return `sub(${expr.number},${expr.mode},${expr.negated},${subExpressions(expr).map(exprKey).join(',')})`
     case 'aggregate':
       return `agg(${expr.fn},${expr.distinct},${expr.arg ? exprKey(expr.arg) : '*'})`
     case 'call':
@@ -234,7 +274,14 @@ export function exprToString(expr: BoundExpr, parentPrecedence = 0): string {
     case 'literal':
       return formatValue(expr.value)
     case 'column':
+    case 'param':
       return expr.label
+    case 'subquery': {
+      const inner = `(subquery ${expr.number})`
+      if (expr.mode === 'scalar') return inner
+      if (expr.mode === 'exists') return `EXISTS ${inner}`
+      return wrap(`${exprToString(expr.operand as BoundExpr, 5)} ${expr.negated ? 'NOT ' : ''}IN ${inner}`, 4)
+    }
     case 'unary':
       return expr.op === 'NOT'
         ? wrap(`NOT ${exprToString(expr.operand, 3)}`, 3)
@@ -281,4 +328,88 @@ export function conjuncts(expr: BoundExpr | null): BoundExpr[] {
 export function andAll(exprs: BoundExpr[]): BoundExpr | null {
   if (exprs.length === 0) return null
   return exprs.reduce((acc, e) => ({ kind: 'binary', op: 'AND', left: acc, right: e, type: 'boolean' }))
+}
+
+/** The expressions an operator evaluates itself. */
+export function exprsOf(node: PlanNode): BoundExpr[] {
+  switch (node.kind) {
+    case 'Scan':
+      return node.filter ? [node.filter] : []
+    case 'Filter':
+      return [node.predicate]
+    case 'Project':
+      return node.exprs.map((e) => e.expr)
+    case 'Join':
+      return [...node.leftKeys, ...node.rightKeys, ...(node.residual ? [node.residual] : [])]
+    case 'Aggregate':
+      return [...node.groups.map((g) => g.expr), ...node.aggregates.flatMap((a) => (a.arg ? [a.arg] : []))]
+    case 'Sort':
+      return node.keys.map((k) => k.expr)
+    default:
+      return []
+  }
+}
+
+/** Copy of the operator tree with every expression passed through `fn`. */
+export function mapPlanExprs(node: PlanNode, fn: (e: BoundExpr) => BoundExpr): PlanNode {
+  const visit = (n: PlanNode) => mapPlanExprs(n, fn)
+  switch (node.kind) {
+    case 'Values':
+      return node
+    case 'Scan':
+      return node.filter ? { ...node, filter: fn(node.filter) } : node
+    case 'Filter':
+      return { ...node, input: visit(node.input), predicate: fn(node.predicate) }
+    case 'Project':
+      return { ...node, input: visit(node.input), exprs: node.exprs.map((e) => ({ ...e, expr: fn(e.expr) })) }
+    case 'Join':
+      return {
+        ...node,
+        left: visit(node.left),
+        right: visit(node.right),
+        leftKeys: node.leftKeys.map(fn),
+        rightKeys: node.rightKeys.map(fn),
+        residual: node.residual ? fn(node.residual) : null,
+      }
+    case 'Aggregate':
+      return {
+        ...node,
+        input: visit(node.input),
+        groups: node.groups.map((g) => ({ ...g, expr: fn(g.expr) })),
+        aggregates: node.aggregates.map((a) => ({ ...a, arg: a.arg ? fn(a.arg) : null })),
+      }
+    case 'Sort':
+      return { ...node, input: visit(node.input), keys: node.keys.map((k) => ({ ...k, expr: fn(k.expr) })) }
+    case 'Derived':
+    case 'Distinct':
+    case 'Limit':
+      return { ...node, input: visit(node.input) }
+  }
+}
+
+/** Subquery expressions evaluated by an operator, outermost first. */
+export function subqueriesOf(node: PlanNode): SubqueryExpr[] {
+  const found = new Map<number, SubqueryExpr>()
+  const visit = (e: BoundExpr) => {
+    if (e.kind === 'subquery') found.set(e.number, e)
+    subExpressions(e).forEach(visit)
+  }
+  exprsOf(node).forEach(visit)
+  return [...found.values()]
+}
+
+/**
+ * A scan filter of the form `column = <outer value>`, which the executor answers from a
+ * hash index instead of reading the whole table on every run of a correlated subquery.
+ */
+export function indexLookup(node: Extract<PlanNode, { kind: 'Scan' }>): { column: number; key: BoundExpr; label: string } | null {
+  for (const c of conjuncts(node.filter)) {
+    if (c.kind !== 'binary' || c.op !== '=') continue
+    for (const [side, other] of [[c.left, c.right], [c.right, c.left]] as const) {
+      if (side.kind !== 'column' || other.kind !== 'param') continue
+      const column = node.tableColumns.findIndex((t) => t.id === side.id)
+      if (column !== -1) return { column, key: other, label: `${side.label} = ${other.label}` }
+    }
+  }
+  return null
 }

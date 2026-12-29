@@ -49,6 +49,14 @@ export function hashKey(values: readonly Value[]): string {
   return key
 }
 
+/** Result type of an expression with several possible branches (CASE, COALESCE). */
+export function unifyTypes(types: (ColumnType | undefined)[]): ColumnType {
+  const present = types.filter((t): t is ColumnType => t !== undefined && t !== 'null')
+  const [first] = present
+  if (first === undefined) return 'null'
+  return present.every(isNumericType) && present.includes('float') ? 'float' : first
+}
+
 export function isNumericType(type: ColumnType): boolean {
   return type === 'integer' || type === 'float'
 }
@@ -57,7 +65,8 @@ export function displayValue(value: Value): string {
   if (value === null) return 'NULL'
   if (typeof value === 'number') {
     if (Number.isInteger(value)) return String(value)
-    return String(Math.round(value * 1e10) / 1e10)
+    // 15 significant digits hide binary noise (0.1 + 0.2) without losing small or large values.
+    return String(Number(value.toPrecision(15)))
   }
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   return value

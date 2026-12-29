@@ -1,6 +1,6 @@
 import { sqlError, type ErrorCode, type ErrorParamsByCode } from './errors'
 import type { ColumnType, Span, Value } from './types'
-import { displayValue, toNumber } from './values'
+import { compareValues, displayValue, toNumber, unifyTypes } from './values'
 
 export interface ScalarFunction {
   minArgs: number
@@ -66,7 +66,8 @@ export const SCALAR_FUNCTIONS: Record<string, ScalarFunction> = {
       const rounded = Number.isFinite(shifted)
         ? Number(`${Math.round(shifted)}e${-digits}`)
         : Math.round(Math.abs(n) * 10 ** digits) / 10 ** digits
-      return Math.sign(n) * rounded
+      // More digits than a double can hold: the value is already exact.
+      return Number.isFinite(rounded) ? Math.sign(n) * rounded : n
     },
   },
   SUBSTR: {
@@ -86,13 +87,13 @@ export const SCALAR_FUNCTIONS: Record<string, ScalarFunction> = {
   },
   COALESCE: {
     minArgs: 1, maxArgs: Infinity, nullPropagating: false,
-    returnType: (types) => types.find((t) => t !== 'null') ?? 'null',
+    returnType: unifyTypes,
     impl: (args) => args.find((a) => a !== null) ?? null,
   },
   NULLIF: {
     minArgs: 2, maxArgs: 2, nullPropagating: false,
     returnType: ([t]) => t ?? 'null',
-    impl: ([a = null, b = null]) => (a !== null && b !== null && text(a) === text(b) ? null : a),
+    impl: ([a = null, b = null]) => (a !== null && b !== null && compareValues(a, b) === 0 ? null : a),
   },
 }
 

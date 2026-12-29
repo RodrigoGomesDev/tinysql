@@ -15,6 +15,8 @@ export interface ResultColumn {
 export interface QueryResult {
   columns: ResultColumn[]
   rows: Row[]
+  /** Set for `EXPLAIN`: the rows are the lines of the plan. */
+  explain?: true
   /** Wall-clock time for parse + plan + optimize + execute, in milliseconds. */
   elapsedMs: number
   plan: {
@@ -105,10 +107,11 @@ export class Database implements Catalog {
   }
 }
 
-function explainResult(text: string, rest: Omit<QueryResult, 'columns' | 'rows'>): QueryResult {
+function explainResult(text: string, rest: Omit<QueryResult, 'columns' | 'rows' | 'explain'>): QueryResult {
   return {
     columns: [{ name: 'plan', type: 'text' }],
     rows: text.split('\n').map((line) => [line]),
+    explain: true,
     ...rest,
   }
 }

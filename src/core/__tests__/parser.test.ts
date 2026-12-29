@@ -29,8 +29,33 @@ function show(e: Expr): string {
       return `(CASE ${e.whens.map((w) => `${show(w.when)}->${show(w.then)}`).join(' ')} ELSE ${e.else ? show(e.else) : 'null'})`
     case 'call':
       return `${e.name}(${e.distinct ? 'DISTINCT ' : ''}${e.star ? '*' : e.args.map(show).join(' ')})`
+    case 'subquery':
+      return '(SELECT)'
+    case 'exists':
+      return 'EXISTS(SELECT)'
+    case 'inQuery':
+      return `(${show(e.operand)} ${e.negated ? 'NOT ' : ''}IN (SELECT))`
   }
 }
+
+describe('parser: subqueries', () => {
+  test.each([
+    ['(SELECT 1) + 1', '((SELECT) + 1)'],
+    ['((SELECT 1))', '(SELECT)'],
+    ['NOT EXISTS (SELECT 1)', '(NOT EXISTS(SELECT))'],
+    ['a NOT IN (WITH x AS (SELECT 1) SELECT * FROM x)', '(a NOT IN (SELECT))'],
+    ['a IN ((SELECT 1), 2)', '(a IN [(SELECT) 2])'],
+  ])('%s', (sql, expected) => {
+    expect(show(whereOf(sql))).toBe(expected)
+  })
+
+  test('parses WITH and subqueries in FROM', () => {
+    const s = select('WITH a (x) AS (SELECT 1), b AS (SELECT * FROM a) SELECT * FROM (SELECT * FROM b) AS s, b')
+    expect(s.with.map((c) => [c.name, c.columns])).toEqual([['a', ['x']], ['b', null]])
+    expect(s.from).toMatchObject({ name: '', alias: 's', query: { kind: 'select' } })
+    expect(s.joins[0]?.table).toMatchObject({ name: 'b', query: null })
+  })
+})
 
 describe('parser: statement structure', () => {
   test('parses every clause of a full SELECT', () => {
@@ -181,7 +206,7 @@ describe('parser: errors', () => {
     ['SELECT CASE WHEN 1 THEN 2', /Expected END but found end of input/],
     ['SELECT SUM(*) FROM t', /'\*' is only allowed in COUNT\(\*\)/],
     ['SELECT 1 2 3', /Unexpected '2' after end of statement/],
-    ['SELECT * FROM t WHERE a IN (SELECT 1)', /Subqueries are not supported/],
+    ['SELECT * FROM t WHERE a = SELECT 1', /Expected an expression but found keyword SELECT/],
     ['SELECT a FROM t ORDER BY a NULLS MIDDLE', /Expected FIRST or LAST/],
     ['SELECT a AS FROM t', /Expected alias after AS/],
   ])('%s', (sql, message) => {

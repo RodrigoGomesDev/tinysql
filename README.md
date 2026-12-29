@@ -15,7 +15,8 @@ A SQL engine written from scratch in TypeScript that runs entirely in your brows
 - **Hand-written pipeline.** Lexer, recursive-descent parser, planner, rule-based optimizer and a pull-based (Volcano) executor. No SQL, parser or database libraries.
 - **Query your own data.** Drop or pick a CSV (or TSV) and it becomes a table named after the file. Column types (`integer`, `float`, `boolean`, `date`, `text`) are inferred, and empty cells become `NULL`. Nothing leaves the browser.
 - **Zero-setup demo.** Ships with three synthetic datasets (`movies`, `ratings`, `countries`) and a set of example queries you can click.
-- **Visual EXPLAIN.** The plan is drawn as a tree (Scan → Filter → Hash Join → Aggregate → Sort → Limit → Project …). Each operator shows how many rows it actually produced. You can switch between the plan before and after optimization, and see a list of the rewrites that were applied.
+- **Subqueries and CTEs.** `WITH`, subqueries in `FROM`, and scalar, `IN` and `EXISTS` subqueries, correlated at any depth.
+- **Visual EXPLAIN.** The plan is drawn as a tree (Scan → Filter → Hash Join → Aggregate → Sort → Limit → Project …), with each subquery as its own branch. Each operator shows how many rows it actually produced, and each subquery how many times it ran. You can switch between the plan before and after optimization, and see a list of the rewrites that were applied.
 - **Useful errors.** Syntax, semantic and runtime errors give the line and column, an excerpt with a caret under the problem, and "did you mean …?" suggestions for misspelled tables, columns and functions. The editor also underlines the token that caused the error.
 - **Editor niceties.** Syntax highlighting uses the engine's own lexer in a tolerant mode. Run with <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Enter</kbd>.
 
@@ -36,11 +37,15 @@ A SQL engine written from scratch in TypeScript that runs entirely in your brows
 1. **Lexer** (`src/core/lexer.ts`) turns the query into keywords, identifiers, literals and operators, and records a source span for every token. In tolerant mode it never throws, which is what the editor uses for highlighting.
 2. **Parser** (`src/core/parser.ts`) is a recursive-descent parser with one function per precedence level (`OR` → `AND` → `NOT` → predicates → `+ - ||` → `* / %` → unary → primary). It builds a typed AST (`src/core/ast.ts`).
 3. **Planner** (`src/core/planner.ts`) resolves every name against the catalog. It reports unknown or ambiguous columns, checks aggregate placement and `GROUP BY` rules, infers result types, and emits a tree of logical operators. Each column gets a stable id, so later rewrites can move operators without renumbering positions. Aggregates are pulled into an `Aggregate` operator, and `SELECT`/`HAVING`/`ORDER BY` are rewritten to reference its outputs. `ORDER BY` on a column that isn't selected adds a hidden column that is projected away at the end.
-4. **Optimizer** (`src/core/optimizer.ts`) applies three rules:
+4. **Optimizer** (`src/core/optimizer.ts`) applies three rules, to the query and to every subquery:
    - **Constant folding.** Evaluates sub-expressions that reference no columns (`60 * 2` → `120`), simplifies `x AND TRUE`, `x OR FALSE`, and so on, and removes filters that are always true.
-   - **Predicate pushdown.** Splits `WHERE` into conjuncts and moves each one as deep as its column references allow, ending inside the table scan. Right-side predicates are not moved below a `LEFT JOIN`, because that would change the result. A cross join with an equality in `WHERE` becomes a hash join.
+   - **Predicate pushdown.** Splits `WHERE` into conjuncts and moves each one as deep as its column references allow, ending inside the table scan. Right-side predicates are not moved below a `LEFT JOIN`, because that would change the result. A cross join with an equality in `WHERE` becomes a hash join. Predicates on a subquery or CTE in `FROM` move below its projection, unless a `LIMIT` is in the way.
    - **Projection pruning.** Works out which columns each operator really needs, top-down, so scans only emit those. `COUNT(*)` reads no columns at all.
 5. **Executor** (`src/core/executor.ts`). Every operator is a generator that pulls rows from its children on demand, so `LIMIT` stops upstream work early. Expressions are compiled once into closures with column positions already resolved. Joins with equality keys use a **hash join** (build on the right input, probe with the left one), and everything else uses a nested loop. `GROUP BY` and `DISTINCT` are hash-based. Row counts per operator are recorded for the EXPLAIN view.
+
+### Subqueries
+
+The planner resolves a name against the query's own `FROM` and then outwards; an outer match becomes a parameter of the subquery. At run time a subquery is executed once per distinct set of parameter values and the result is cached, so an uncorrelated one runs once. `EXISTS` stops at the first row. A correlated equality on a scanned column (`o.person_id = p.id`) is answered from a hash index built once per query, shown as `index:` in the plan. CTEs are inlined at each reference.
 
 `src/core` is a framework-free library with no DOM or React imports (an ESLint rule enforces this), exposed through `src/core/index.ts`:
 
@@ -116,8 +121,9 @@ The codes and the parameters of each one are listed in `ErrorParamsByCode` (`src
 
 ```sql
 [EXPLAIN [ANALYZE]]
+[WITH name [(column, ...)] AS (query), ...]
 SELECT [DISTINCT] expr [[AS] alias], ... | * | t.*
-[FROM table [[AS] alias]
+[FROM table | (query) [[AS] alias]
    [ [INNER] JOIN t2 ON cond | LEFT [OUTER] JOIN t2 ON cond | CROSS JOIN t2 | , t2 ]...]
 [WHERE cond]
 [GROUP BY expr | alias | position, ...]
@@ -138,6 +144,7 @@ SELECT [DISTINCT] expr [[AS] alias], ... | * | t.*
 | Aggregates | `COUNT(*)`, `COUNT(x)`, `COUNT(DISTINCT x)`, `SUM`, `AVG`, `MIN`, `MAX` (also with `DISTINCT`) |
 | Scalar functions | `LOWER`, `UPPER`, `TRIM`, `LENGTH`, `SUBSTR(s, start[, len])`, `ROUND(x[, digits])`, `ABS`, `COALESCE`, `NULLIF` |
 | Joins | `INNER` and `LEFT` joins (hash join on equality keys, with extra non-equality conditions allowed), `CROSS` and comma joins |
+| Subqueries | `(SELECT …)` as a value, `[NOT] IN (SELECT …)`, `[NOT] EXISTS (SELECT …)`, in `FROM` and joins |
 | Comments | `-- line` and `/* block */` |
 
 Semantics worth knowing:
@@ -145,6 +152,10 @@ Semantics worth knowing:
 - `/` always returns a float, and division or modulo by zero returns `NULL`.
 - Dates are stored as ISO-8601 strings, so they compare and sort chronologically (`WHERE release_date >= '2020-01-01'`). `SUBSTR(date, 1, 4)` gives the year.
 - `NULL` sorts as the largest value: last in `ASC`, first in `DESC`. `NULLS FIRST`/`NULLS LAST` override this.
+- A subquery used as a value must return one column and at most one row; `IN` over an empty result is `FALSE`, even for `NULL`.
+- `HAVING` can refer to a select alias, like `GROUP BY` and `ORDER BY`.
+- Identifiers may use any Unicode letter. In CSV files, numbers with leading zeros and integers beyond double precision are read as text.
+- `SUM` and `AVG` use compensated summation.
 - `ROUND` rounds half away from zero and is decimal-correct (`ROUND(1.005, 2) = 1.01`).
 
 ## Running locally
@@ -169,7 +180,7 @@ npm test           # run the suite once
 npm run coverage   # with a coverage report for src/core
 ```
 
-The engine has 290 tests (Vitest) with about 98% statement coverage of `src/core`. They cover:
+The engine has 366 tests (Vitest) with about 98% statement coverage of `src/core`. They cover:
 
 - the lexer and parser, including operator precedence and every syntax error path, with line/column checks;
 - CSV parsing (quotes, embedded newlines, CRLF, BOM) and type inference;
@@ -178,19 +189,23 @@ The engine has 290 tests (Vitest) with about 98% statement coverage of `src/core
 - aggregation edge cases (empty input, `NULL` groups, aliases and positions in `GROUP BY`);
 - inner, left, cross, self and three-way joins;
 - each optimizer rule, plus a check that optimized and unoptimized plans return identical results;
+- subqueries and CTEs, with and without the optimizer;
 - semantic and runtime errors, including a code and params check for every error the engine can raise;
 - end-to-end tests that run the whole pipeline on the bundled datasets and compare against plain JavaScript computations.
 
 ## Limitations and possible next steps
 
-- Only `SELECT` is supported: no `INSERT`/`UPDATE`, subqueries, CTEs, window functions, `UNION` or `RIGHT`/`FULL` joins.
+- Only `SELECT` is supported: no `INSERT`/`UPDATE`, window functions, `UNION`, recursive CTEs or `RIGHT`/`FULL` joins.
+- CTEs cannot refer to columns of an enclosing query, and an aggregate over only outer columns is rejected.
+- Correlated subqueries are not decorrelated into joins.
 - There is no explicit `CAST` and no real date/time type. Dates are ISO strings, which is enough for comparisons and `SUBSTR`.
 - The optimizer is rule-based, not cost-based. Join order follows the query, and the hash table is always built on the right input.
 - Everything runs on the main thread and in memory. Large files (hundreds of MB) would need a Web Worker and a columnar storage layout.
 - Natural next steps:
   - a vectorized/columnar executor;
   - join reordering based on table statistics;
-  - subqueries in `IN (...)` and `EXISTS`;
+  - decorrelating subqueries into joins;
+  - `UNION`, `INTERSECT` and `EXCEPT`;
   - window functions;
   - moving query execution to a worker.
 

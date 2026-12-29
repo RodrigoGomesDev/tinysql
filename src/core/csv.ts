@@ -78,6 +78,7 @@ export function parseCsvRecords(text: string, options: CsvParseOptions = {}): (s
 
 const INTEGER_RE = /^[+-]?\d+$/
 const FLOAT_RE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/
+const LEADING_ZERO_RE = /^[+-]?0\d/
 const BOOLEAN_RE = /^(true|false)$/i
 const DATE_RE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/
 
@@ -85,8 +86,12 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}
 export function inferColumnType(values: (string | null)[]): ColumnType {
   const present = values.filter((v): v is string => v !== null).map((v) => v.trim())
   if (present.length === 0) return 'text'
-  if (present.every((v) => INTEGER_RE.test(v) && Number.isSafeInteger(Number(v)))) return 'integer'
-  if (present.every((v) => FLOAT_RE.test(v))) return 'float'
+  // Codes such as "01310" and integers beyond double precision would be altered as numbers.
+  const altered = (v: string) => LEADING_ZERO_RE.test(v) || (INTEGER_RE.test(v) && !Number.isSafeInteger(Number(v)))
+  if (present.every((v) => FLOAT_RE.test(v))) {
+    if (present.some(altered)) return 'text'
+    return present.every((v) => INTEGER_RE.test(v)) ? 'integer' : 'float'
+  }
   if (present.every((v) => BOOLEAN_RE.test(v))) return 'boolean'
   if (present.every((v) => DATE_RE.test(v) && !Number.isNaN(Date.parse(v.slice(0, 10))))) return 'date'
   return 'text'
@@ -111,8 +116,9 @@ export function convertValue(raw: string | null, type: ColumnType): Value {
 export function tableNameFromFile(fileName: string): string {
   const base = fileName.replace(/\.[^.]*$/, '')
   let name = base
+    .normalize('NFC')
     .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/[^\p{L}\p{M}\p{N}_]+/gu, '_')
     .replace(/^_+|_+$/g, '')
   if (name === '') name = 'table'
   if (/^\d/.test(name)) name = `t_${name}`
@@ -120,13 +126,12 @@ export function tableNameFromFile(fileName: string): string {
 }
 
 function uniqueHeaders(raw: (string | null)[]): string[] {
-  const seen = new Map<string, number>()
+  const taken = new Set<string>()
   return raw.map((h, index) => {
-    let name = (h ?? '').trim() || `column_${index + 1}`
-    const key = name.toLowerCase()
-    const count = seen.get(key) ?? 0
-    seen.set(key, count + 1)
-    if (count > 0) name = `${name}_${count + 1}`
+    const base = (h ?? '').trim().normalize('NFC') || `column_${index + 1}`
+    let name = base
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base}_${n}`
+    taken.add(name.toLowerCase())
     return name
   })
 }

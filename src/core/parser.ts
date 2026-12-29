@@ -1,5 +1,6 @@
 import type {
   BinaryOperator,
+  CommonTableExpression,
   Expr,
   JoinClause,
   JoinType,
@@ -36,10 +37,10 @@ class Parser {
     if (this.matchKeyword('EXPLAIN')) {
       const start = this.previous().span.start
       const analyze = this.matchWord('ANALYZE')
-      const select = this.parseSelect()
+      const select = this.parseQuery()
       statement = { kind: 'explain', analyze, statement: select, span: { start, end: select.span.end } }
     } else {
-      statement = this.parseSelect()
+      statement = this.parseQuery()
     }
     this.matchPunct(';')
     const next = this.peek()
@@ -48,6 +49,39 @@ class Parser {
   }
 
   // ---- SELECT ---------------------------------------------------------------
+
+  /** A SELECT, optionally preceded by `WITH name [(columns)] AS (query), ...`. */
+  private parseQuery(): SelectStatement {
+    const start = this.peek().span.start
+    if (!this.matchKeyword('WITH')) return this.parseSelect()
+    const ctes = this.commaList(() => this.parseCte())
+    const select = this.parseSelect()
+    return { ...select, with: ctes, span: { start, end: select.span.end } }
+  }
+
+  private parseCte(): CommonTableExpression {
+    const name = this.expectName()
+    let columns: string[] | null = null
+    if (this.matchPunct('(')) {
+      columns = this.commaList(() => this.expectName().value)
+      this.expectPunct(')')
+    }
+    this.expectKeyword('AS')
+    this.expectPunct('(')
+    const query = this.parseQuery()
+    const close = this.expectPunct(')')
+    return { name: name.value, columns, query, span: { start: name.span.start, end: close.span.end } }
+  }
+
+  private expectName(): Token {
+    const tok = this.peek()
+    if (tok.type !== 'identifier') throw this.error('expected_table_name', found(tok), tok)
+    return this.advance()
+  }
+
+  private startsQuery(tok: Token): boolean {
+    return tok.type === 'keyword' && (tok.value === 'SELECT' || tok.value === 'WITH')
+  }
 
   private parseSelect(): SelectStatement {
     const start = this.expectKeyword('SELECT').span.start
@@ -88,6 +122,7 @@ class Parser {
 
     return {
       kind: 'select',
+      with: [],
       distinct,
       items,
       from,
@@ -136,10 +171,16 @@ class Parser {
 
   private parseTableRef(): TableRef {
     const tok = this.peek()
-    if (tok.type !== 'identifier') throw this.error('expected_table_name', found(tok), tok)
-    this.advance()
+    let query: SelectStatement | null = null
+    let name = ''
+    if (this.matchPunct('(')) {
+      query = this.parseQuery()
+      this.expectPunct(')')
+    } else {
+      name = this.expectName().value
+    }
     const alias = this.parseAlias()
-    return { name: tok.value, alias, span: { start: tok.span.start, end: this.previous().span.end } }
+    return { name, query, alias, span: { start: tok.span.start, end: this.previous().span.end } }
   }
 
   private parseJoin(): JoinClause | null {
@@ -255,6 +296,11 @@ class Parser {
     }
     if (this.matchKeyword('IN')) {
       this.expectPunct('(')
+      if (this.startsQuery(this.peek())) {
+        const query = this.parseQuery()
+        const close = this.expectPunct(')')
+        return { kind: 'inQuery', operand: left, query, negated, span: { start, end: close.span.end } }
+      }
       const list = this.commaList(() => this.parseExpr())
       const close = this.expectPunct(')')
       return { kind: 'in', operand: left, list, negated, span: { start, end: close.span.end } }
@@ -319,12 +365,24 @@ class Parser {
           return { kind: 'literal', value, span: tok.span }
         }
         if (tok.value === 'CASE') return this.parseCase()
+        if (tok.value === 'EXISTS') {
+          this.advance()
+          this.expectPunct('(')
+          const query = this.parseQuery()
+          const close = this.expectPunct(')')
+          return { kind: 'exists', query, span: { start: tok.span.start, end: close.span.end } }
+        }
         break
       case 'identifier':
         return this.parseIdentifierExpr()
       case 'punctuation':
         if (tok.value === '(') {
           this.advance()
+          if (this.startsQuery(this.peek())) {
+            const query = this.parseQuery()
+            const close = this.expectPunct(')')
+            return { kind: 'subquery', query, span: { start: tok.span.start, end: close.span.end } }
+          }
           const inner = this.parseExpr()
           const close = this.expectPunct(')')
           return { ...inner, span: { start: tok.span.start, end: close.span.end } }
@@ -333,7 +391,6 @@ class Parser {
       default:
         break
     }
-    if (tok.type === 'keyword' && tok.value === 'SELECT') throw this.error('subqueries_not_supported', {}, tok)
     throw this.error('expected_expression', found(tok), tok)
   }
 

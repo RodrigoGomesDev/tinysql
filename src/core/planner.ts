@@ -1,4 +1,4 @@
-import type { Expr, SelectItem, SelectStatement, TableRef } from './ast'
+import type { CommonTableExpression, Expr, SelectItem, SelectStatement, TableRef } from './ast'
 import { sqlError, type ErrorCode, type ErrorParamsByCode, type SqlError } from './errors'
 import { AGGREGATE_FUNCTIONS, SCALAR_FUNCTIONS } from './functions'
 import {
@@ -10,6 +10,7 @@ import {
   exprToString,
   mapExpr,
   schemaOf,
+  subExpressions,
   type AggregateFn,
   type AggregateSpec,
   type BoundExpr,
@@ -17,10 +18,11 @@ import {
   type NamedExpr,
   type PlanNode,
   type SortKey,
+  type SubqueryExpr,
 } from './plan'
 import { closestMatch } from './suggest'
 import type { ColumnType, Span, Table } from './types'
-import { isNumericType } from './values'
+import { isNumericType, unifyTypes } from './values'
 
 export interface Catalog {
   getTable(name: string): Table | undefined
@@ -32,20 +34,46 @@ export interface LogicalPlan {
   columns: Column[]
 }
 
-interface BindContext {
+/** Names visible from enclosing queries, for correlated references. */
+interface Frame {
+  outer: { columns: Column[]; frame: Frame } | null
+  /** Values this query reads from `outer`, one per `param` index. */
+  args: BoundExpr[]
+}
+
+/** A WITH entry together with the entries its body can see. */
+interface CteBinding {
+  cte: CommonTableExpression
+  ctes: Ctes
+}
+
+type Ctes = ReadonlyMap<string, CteBinding>
+
+interface Env {
+  frame: Frame
+  ctes: Ctes
+}
+
+const rootEnv = (ctes: Ctes = new Map()): Env => ({ frame: { outer: null, args: [] }, ctes })
+
+interface BindContext extends Env {
   scope: Column[]
   /** Clause name used in error messages, e.g. "WHERE". */
   clause: string
   allowAggregates: boolean
+  /** Select aliases visible to the clause when no input column has the name. */
+  aliases?: Map<string, BoundExpr>
 }
 
 /** Translates a parsed SELECT into a tree of logical operators with every name resolved. */
 export function planSelect(stmt: SelectStatement, catalog: Catalog, source: string): LogicalPlan {
-  return new Planner(catalog, source).plan(stmt)
+  return new Planner(catalog, source).query(stmt, rootEnv())
 }
 
 class Planner {
   private nextId = 0
+  private nextSubquery = 0
+  private nextScan = 0
   private readonly catalog: Catalog
   private readonly source: string
 
@@ -54,18 +82,42 @@ class Planner {
     this.source = source
   }
 
-  plan(stmt: SelectStatement): LogicalPlan {
-    let node = this.planFrom(stmt)
+  query(stmt: SelectStatement, env: Env): LogicalPlan {
+    let ctes = env.ctes
+    const declared = new Set<string>()
+    for (const cte of stmt.with) {
+      const key = cte.name.toLowerCase()
+      if (declared.has(key)) throw this.error('duplicate_cte', { name: cte.name }, cte.span)
+      declared.add(key)
+      const binding = { cte, ctes }
+      // Planned here so that mistakes surface even when the entry is never referenced.
+      this.planCte(binding)
+      ctes = new Map(ctes).set(key, binding)
+    }
+    return this.select(stmt, { frame: env.frame, ctes })
+  }
+
+  private planCte({ cte, ctes }: CteBinding): LogicalPlan {
+    const plan = this.query(cte.query, rootEnv(ctes))
+    if (cte.columns && cte.columns.length !== plan.columns.length) {
+      throw this.error('cte_column_count', { name: cte.name, expected: cte.columns.length, count: plan.columns.length }, cte.span)
+    }
+    return plan
+  }
+
+  private select(stmt: SelectStatement, env: Env): LogicalPlan {
+    let node = this.planFrom(stmt, env)
     const scope = schemaOf(node)
 
     if (stmt.where) {
-      const predicate = this.bind(stmt.where, { scope, clause: 'WHERE', allowAggregates: false })
+      const predicate = this.bind(stmt.where, { ...env, scope, clause: 'WHERE', allowAggregates: false })
       node = { kind: 'Filter', input: node, predicate }
     }
 
-    const items = this.bindSelectItems(stmt.items, scope)
-    const aggCtx: BindContext = { scope, clause: 'HAVING', allowAggregates: true }
-    let having = stmt.having ? this.bind(stmt.having, aggCtx) : null
+    const items = this.bindSelectItems(stmt.items, { ...env, scope, clause: 'SELECT', allowAggregates: true })
+    const aggCtx: BindContext = { ...env, scope, clause: 'HAVING', allowAggregates: true }
+    const aliases = new Map(items.flatMap((i) => (i.alias === null ? [] : [[i.alias.toLowerCase(), i.expr] as const])))
+    let having = stmt.having ? this.bind(stmt.having, { ...aggCtx, aliases }) : null
 
     // ORDER BY may name output aliases/positions, or arbitrary expressions over the input.
     type PendingKey = { output: number } | { expr: BoundExpr }
@@ -83,7 +135,7 @@ class Planner {
       pendingKeys.some((k) => 'expr' in k.key && containsAggregate(k.key.expr))
 
     if (aggregating) {
-      const groups = stmt.groupBy.map((g) => this.bindGroupExpr(g, items, scope))
+      const groups = stmt.groupBy.map((g) => this.bindGroupExpr(g, items, { ...env, scope, clause: 'GROUP BY', allowAggregates: false }))
       const groupSpecs: NamedExpr[] = groups.map((expr) => ({
         expr,
         column:
@@ -172,40 +224,56 @@ class Planner {
 
   // ---- FROM / JOIN ------------------------------------------------------------
 
-  private planFrom(stmt: SelectStatement): PlanNode {
+  private planFrom(stmt: SelectStatement, env: Env): PlanNode {
     if (!stmt.from) return { kind: 'Values' }
     const aliases = new Set<string>()
-    let node = this.scan(stmt.from, aliases)
+    let node = this.scan(stmt.from, aliases, env)
     for (const join of stmt.joins) {
-      const right = this.scan(join.table, aliases)
+      const right = this.scan(join.table, aliases, env)
       const leftCols = schemaOf(node)
       const rightCols = schemaOf(right)
       if (join.type === 'cross' || !join.on) {
         node = { kind: 'Join', joinType: 'cross', left: node, right, leftKeys: [], rightKeys: [], residual: null }
         continue
       }
-      const on = this.bind(join.on, { scope: [...leftCols, ...rightCols], clause: 'JOIN ... ON', allowAggregates: false })
+      const on = this.bind(join.on, { ...env, scope: [...leftCols, ...rightCols], clause: 'JOIN ... ON', allowAggregates: false })
       const { leftKeys, rightKeys, rest } = splitEquiJoin(on, leftCols, rightCols)
       node = { kind: 'Join', joinType: join.type, left: node, right, leftKeys, rightKeys, residual: andAll(rest) }
     }
     return node
   }
 
-  private scan(ref: TableRef, aliases: Set<string>): PlanNode {
+  private scan(ref: TableRef, aliases: Set<string>, env: Env): PlanNode {
+    const claim = (alias: string) => {
+      const key = alias.toLowerCase()
+      if (aliases.has(key)) throw this.error('duplicate_table_name', { name: alias }, ref.span)
+      aliases.add(key)
+      return key
+    }
+    if (ref.query) {
+      const alias = ref.alias ?? `subquery_${++this.nextScan}`
+      claim(alias)
+      // Same frame: the subquery sees enclosing queries, but not its siblings in FROM.
+      return this.derived(this.query(ref.query, env), alias, null)
+    }
+    const binding = env.ctes.get(ref.name.toLowerCase())
+    if (binding) {
+      const alias = ref.alias ?? binding.cte.name
+      claim(alias)
+      return this.derived(this.planCte(binding), alias, binding.cte.name, binding.cte.columns)
+    }
     const table = this.catalog.getTable(ref.name)
     if (!table) {
-      const known = this.catalog.tableNames()
+      const known = [...[...env.ctes.values()].map((b) => b.cte.name), ...this.catalog.tableNames()]
       const suggestion = closestMatch(ref.name, known)
       throw this.error('unknown_table', suggestion ? { name: ref.name, suggestion } : { name: ref.name, available: known.join(', ') }, ref.span)
     }
     const alias = ref.alias ?? table.name
-    const key = alias.toLowerCase()
-    if (aliases.has(key)) {
-      throw this.error('duplicate_table_name', { name: alias }, ref.span)
-    }
-    aliases.add(key)
+    const key = claim(alias)
+    // Unique per scan: the same table can be read by a query and by its subqueries.
+    const scan = ++this.nextScan
     const tableColumns: Column[] = table.columns.map((c) => ({
-      id: `${key}.${c.name.toLowerCase()}`,
+      id: `${key}.${c.name.toLowerCase()}@${scan}`,
       name: c.name,
       qualifier: alias,
       type: c.type,
@@ -213,10 +281,19 @@ class Planner {
     return { kind: 'Scan', table, alias, tableColumns, columns: tableColumns, filter: null }
   }
 
+  private derived(plan: LogicalPlan, alias: string, cte: string | null, names?: string[] | null): PlanNode {
+    const scan = ++this.nextScan
+    const columns = plan.columns.map((c, i) => {
+      const name = names?.[i] ?? c.name
+      return { id: `${alias.toLowerCase()}.${name.toLowerCase()}@${scan}.${i}`, name, qualifier: alias, type: c.type }
+    })
+    return { kind: 'Derived', input: plan.root, alias, cte, columns, from: plan.columns.map((c) => c.id) }
+  }
+
   // ---- SELECT list ------------------------------------------------------------
 
-  private bindSelectItems(items: SelectItem[], scope: Column[]): { expr: BoundExpr; name: string; alias: string | null }[] {
-    const ctx: BindContext = { scope, clause: 'SELECT', allowAggregates: true }
+  private bindSelectItems(items: SelectItem[], ctx: BindContext): { expr: BoundExpr; name: string; alias: string | null }[] {
+    const { scope } = ctx
     return items.flatMap((item) => {
       if (item.kind === 'star') {
         const cols = item.table === null ? scope : scope.filter((c) => c.qualifier?.toLowerCase() === item.table?.toLowerCase())
@@ -234,7 +311,7 @@ class Planner {
     })
   }
 
-  /** Resolves an ORDER BY item that refers to an output column by alias or 1-based position. */
+  /** Resolves an ORDER BY item that refers to an output column by name or 1-based position. */
   private matchOutput(expr: Expr, items: { name: string; alias: string | null }[]): number | undefined {
     if (expr.kind === 'literal' && typeof expr.value === 'number') {
       if (!Number.isInteger(expr.value) || expr.value < 1 || expr.value > items.length) {
@@ -245,11 +322,15 @@ class Planner {
     if (expr.kind === 'column' && expr.table === null) {
       const index = items.findIndex((i) => i.alias !== null && i.alias.toLowerCase() === expr.name.toLowerCase())
       if (index !== -1) return index
+      // A selected column also wins over an ambiguous name in the input, if only one is called that.
+      const named = items.flatMap((i, at) => (i.name.toLowerCase() === expr.name.toLowerCase() ? [at] : []))
+      if (named.length === 1) return named[0]
     }
     return undefined
   }
 
-  private bindGroupExpr(expr: Expr, items: { expr: BoundExpr; alias: string | null }[], scope: Column[]): BoundExpr {
+  private bindGroupExpr(expr: Expr, items: { expr: BoundExpr; alias: string | null }[], ctx: BindContext): BoundExpr {
+    const { scope } = ctx
     if (expr.kind === 'literal' && typeof expr.value === 'number') {
       const item = items[expr.value - 1]
       if (!item || !Number.isInteger(expr.value)) {
@@ -266,7 +347,7 @@ class Planner {
         return item.expr
       }
     }
-    return this.bind(expr, { scope, clause: 'GROUP BY', allowAggregates: false })
+    return this.bind(expr, ctx)
   }
 
   // ---- Expressions ------------------------------------------------------------
@@ -277,8 +358,10 @@ class Planner {
       case 'literal':
         return { kind: 'literal', value: expr.value, type: literalType(expr.value) }
       case 'column': {
-        const column = this.resolveColumn(expr.table, expr.name, expr.span, ctx.scope)
-        return { ...columnRef(column), span: expr.span }
+        const name = expr.name.toLowerCase()
+        const aliased = expr.table === null && !insideAggregate ? ctx.aliases?.get(name) : undefined
+        if (aliased && !ctx.scope.some((c) => c.name.toLowerCase() === name)) return aliased
+        return this.resolveColumn(expr.table, expr.name, expr.span, ctx)
       }
       case 'unary': {
         const operand = b(expr.operand)
@@ -320,11 +403,17 @@ class Planner {
       case 'case': {
         const whens = expr.whens.map((w) => ({ when: b(w.when), then: b(w.then) }))
         const elseExpr = expr.else ? b(expr.else) : null
-        const type = [...whens.map((w) => w.then.type), elseExpr?.type].find((t) => t !== undefined && t !== 'null') ?? 'null'
+        const type = unifyTypes([...whens.map((w) => w.then.type), elseExpr?.type])
         return { kind: 'case', operand: expr.operand ? b(expr.operand) : null, whens, else: elseExpr, type }
       }
       case 'call':
         return this.bindCall(expr, ctx, insideAggregate)
+      case 'subquery':
+        return this.bindSubquery('scalar', expr.query, ctx, expr.span)
+      case 'exists':
+        return this.bindSubquery('exists', expr.query, ctx, expr.span)
+      case 'inQuery':
+        return this.bindSubquery('in', expr.query, ctx, expr.span, b(expr.operand), expr.negated)
     }
   }
 
@@ -341,6 +430,7 @@ class Planner {
         throw this.error('aggregate_argument_count', { name, count: expr.args.length }, expr.span)
       }
       const arg = this.bind(expr.args[0] as Expr, ctx, true)
+      if (columnRefs(arg).size === 0 && containsParam(arg)) throw this.error('outer_aggregate', { name }, expr.span)
       if ((fn === 'SUM' || fn === 'AVG') && !isNumericType(arg.type) && arg.type !== 'null') {
         throw this.error('aggregate_not_numeric', { name, expression: exprToString(arg), type: arg.type }, expr.span)
       }
@@ -361,29 +451,61 @@ class Planner {
     return { kind: 'call', name, args, type: fn.returnType(args.map((a) => a.type)), span: expr.span }
   }
 
-  private resolveColumn(table: string | null, name: string, span: Span, scope: Column[]): Column {
-    const lname = name.toLowerCase()
-    if (table !== null) {
-      const ltable = table.toLowerCase()
-      const ofTable = scope.filter((c) => c.qualifier?.toLowerCase() === ltable)
-      if (ofTable.length === 0) {
-        const qualifiers = [...new Set(scope.map((c) => c.qualifier).filter((q): q is string => q !== null))]
-        throw this.error('unknown_qualifier', { name: table, suggestion: closestMatch(table, qualifiers) }, span)
-      }
-      const match = ofTable.find((c) => c.name.toLowerCase() === lname)
-      if (!match) {
-        throw this.error('unknown_table_column', { table, name, suggestion: closestMatch(name, ofTable.map((c) => c.name)) }, span)
-      }
-      return match
+  private bindSubquery(
+    mode: SubqueryExpr['mode'],
+    query: SelectStatement,
+    ctx: BindContext,
+    span: Span,
+    operand: BoundExpr | null = null,
+    negated = false,
+  ): SubqueryExpr {
+    const number = ++this.nextSubquery
+    const frame: Frame = { outer: { columns: ctx.scope, frame: ctx.frame }, args: [] }
+    const plan = this.query(query, { frame, ctes: ctx.ctes })
+    if (mode !== 'exists' && plan.columns.length !== 1) {
+      throw this.error('subquery_column_count', { count: plan.columns.length }, span)
     }
-    const matches = scope.filter((c) => c.name.toLowerCase() === lname)
-    if (matches.length === 1) return matches[0] as Column
+    const type = mode === 'scalar' ? (plan.columns[0] as Column).type : 'boolean'
+    return { kind: 'subquery', mode, number, plan: plan.root, operand, args: frame.args, negated, type, span }
+  }
+
+  private resolveColumn(table: string | null, name: string, span: Span, ctx: BindContext): BoundExpr {
+    const found = this.lookup(table, name, span, ctx.scope, ctx.frame)
+    if (found) return found.kind === 'column' ? { ...found, span } : found
+
+    // Nothing matched here or further out: describe the problem in terms of the nearest names.
+    const visible = [...ctx.scope]
+    for (let outer = ctx.frame.outer; outer; outer = outer.frame.outer) visible.push(...outer.columns)
+    if (table !== null) {
+      const qualifiers = [...new Set(visible.map((c) => c.qualifier).filter((q): q is string => q !== null))]
+      throw this.error('unknown_qualifier', { name: table, suggestion: closestMatch(table, qualifiers) }, span)
+    }
+    if (visible.length === 0) throw this.error('unknown_column_no_from', { name }, span)
+    throw this.error('unknown_column', { name, suggestion: closestMatch(name, new Set(visible.map((c) => c.name))) }, span)
+  }
+
+  /** Finds a name in this query's FROM, then outwards; outer matches become parameters. */
+  private lookup(table: string | null, name: string, span: Span, scope: Column[], frame: Frame): BoundExpr | undefined {
+    const lname = name.toLowerCase()
+    const ltable = table?.toLowerCase()
+    const ofTable = table === null ? scope : scope.filter((c) => c.qualifier?.toLowerCase() === ltable)
+    const matches = ofTable.filter((c) => c.name.toLowerCase() === lname)
+    if (matches.length === 1) return columnRef(matches[0] as Column)
     if (matches.length > 1) {
       const options = matches.map((c) => `${c.qualifier ?? ''}.${c.name}`).join(', ')
       throw this.error('ambiguous_column', { name, options }, span)
     }
-    if (scope.length === 0) throw this.error('unknown_column_no_from', { name }, span)
-    throw this.error('unknown_column', { name, suggestion: closestMatch(name, new Set(scope.map((c) => c.name))) }, span)
+    if (table !== null && ofTable.length > 0) {
+      throw this.error('unknown_table_column', { table, name, suggestion: closestMatch(name, ofTable.map((c) => c.name)) }, span)
+    }
+    if (!frame.outer) return undefined
+    const outer = this.lookup(table, name, span, frame.outer.columns, frame.outer.frame)
+    if (!outer) return undefined
+    const key = exprKey(outer)
+    let index = frame.args.findIndex((a) => exprKey(a) === key)
+    if (index === -1) index = frame.args.push(outer) - 1
+    const label = outer.kind === 'column' || outer.kind === 'param' ? outer.label : name
+    return { kind: 'param', index, label, type: outer.type }
   }
 
   private newColumn(name: string, type: ColumnType): Column {
@@ -398,6 +520,10 @@ class Planner {
 function columnRef(column: Column): Extract<BoundExpr, { kind: 'column' }> {
   const label = column.qualifier ? `${column.qualifier}.${column.name}` : column.name
   return { kind: 'column', id: column.id, label, type: column.type }
+}
+
+function containsParam(expr: BoundExpr): boolean {
+  return expr.kind === 'param' || subExpressions(expr).some(containsParam)
 }
 
 function aggregateExpr(spec: AggregateSpec): BoundExpr {
