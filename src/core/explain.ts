@@ -1,24 +1,37 @@
 import type { ExecutionStats } from './executor'
-import { childrenOf, exprToString, type PlanNode } from './plan'
+import { childrenOf, exprToString, indexLookup, subqueriesOf, type PlanNode } from './plan'
 
 /** Presentation-friendly view of a plan operator, independent of any UI framework. */
 export interface ExplainNode {
-  operator: PlanNode['kind'] | 'HashJoin' | 'NestedLoopJoin'
+  operator: Exclude<PlanNode['kind'], 'Derived'> | 'Subquery' | 'CTE' | 'HashJoin' | 'NestedLoopJoin'
   /** One-line summary, e.g. "movies AS m". */
   title: string
   details: { label: string; value: string }[]
   /** Rows emitted by this operator when the plan was executed. */
   rows?: number
+  /** Set on the root of a subquery: which one, and what it reads from the outer query. */
+  label?: string
+  /** Times a subquery was executed. */
+  runs?: number
   children: ExplainNode[]
 }
 
 export function describePlan(node: PlanNode, stats?: ExecutionStats): ExplainNode {
   const base = describe(node)
-  const rows = stats?.get(node)
+  const rows = stats?.rows.get(node)
+  const subqueries = subqueriesOf(node).map((sub): ExplainNode => {
+    const correlated = sub.args.length > 0 ? ` (correlated on ${sub.args.map((a) => exprToString(a)).join(', ')})` : ''
+    const runs = stats?.runs.get(sub.plan)
+    return {
+      ...describePlan(sub.plan, stats),
+      label: `subquery ${sub.number}${correlated}`,
+      ...(runs !== undefined ? { runs } : {}),
+    }
+  })
   return {
     ...base,
     ...(rows !== undefined ? { rows } : {}),
-    children: childrenOf(node).map((c) => describePlan(c, stats)),
+    children: [...childrenOf(node).map((c) => describePlan(c, stats)), ...subqueries],
   }
 }
 
@@ -38,10 +51,17 @@ function describe(node: PlanNode): Omit<ExplainNode, 'children' | 'rows'> {
         },
       ]
       if (node.filter) details.push({ label: 'filter', value: exprToString(node.filter) })
+      const lookup = indexLookup(node)
+      if (lookup) details.push({ label: 'index', value: lookup.label })
       return { operator: 'Scan', title, details }
     }
     case 'Values':
       return { operator: 'Values', title: 'single row', details: [] }
+    case 'Derived': {
+      if (node.cte === null) return { operator: 'Subquery', title: node.alias, details: [] }
+      const title = node.cte === node.alias ? node.cte : `${node.cte} AS ${node.alias}`
+      return { operator: 'CTE', title, details: [] }
+    }
     case 'Filter':
       return { operator: 'Filter', title: exprToString(node.predicate), details: [] }
     case 'Project':
@@ -97,8 +117,10 @@ function describe(node: PlanNode): Omit<ExplainNode, 'children' | 'rows'> {
 
 /** Indented text rendering, used by `EXPLAIN [ANALYZE] SELECT ...` and handy in tests. */
 export function formatPlan(node: ExplainNode, indent = ''): string {
-  const rows = node.rows !== undefined ? `  (rows=${node.rows})` : ''
-  const lines = [`${indent}${node.operator} ${node.title}`.trimEnd() + rows]
+  const counts = [node.rows !== undefined ? `rows=${node.rows}` : '', node.runs !== undefined ? `runs=${node.runs}` : ''].filter(Boolean)
+  const suffix = counts.length > 0 ? `  (${counts.join(', ')})` : ''
+  const label = node.label ? `${node.label}: ` : ''
+  const lines = [`${indent}${label}${node.operator} ${node.title}`.trimEnd() + suffix]
   for (const d of node.details) lines.push(`${indent}    ${d.label}: ${d.value}`)
   for (const child of node.children) lines.push(formatPlan(child, `${indent}  `))
   return lines.join('\n')

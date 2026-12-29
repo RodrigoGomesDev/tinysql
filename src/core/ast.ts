@@ -16,13 +16,27 @@ export type Expr =
   | { kind: 'between'; operand: Expr; low: Expr; high: Expr; negated: boolean; span: Span }
   | { kind: 'case'; operand: Expr | null; whens: { when: Expr; then: Expr }[]; else: Expr | null; span: Span }
   | { kind: 'call'; name: string; args: Expr[]; distinct: boolean; star: boolean; span: Span }
+  | { kind: 'subquery'; query: SelectStatement; span: Span }
+  | { kind: 'exists'; query: SelectStatement; span: Span }
+  | { kind: 'inQuery'; operand: Expr; query: SelectStatement; negated: boolean; span: Span }
 
 export type SelectItem =
   | { kind: 'star'; table: string | null; span: Span }
   | { kind: 'expr'; expr: Expr; alias: string | null; span: Span }
 
-export interface TableRef {
+export interface CommonTableExpression {
   name: string
+  /** Column names from `name (a, b) AS (...)`, or null to keep the query's own. */
+  columns: string[] | null
+  query: SelectStatement
+  span: Span
+}
+
+export interface TableRef {
+  /** Table or CTE name; empty for a subquery without an alias. */
+  name: string
+  /** Set for `(SELECT ...) [AS] alias` in FROM. */
+  query: SelectStatement | null
   alias: string | null
   span: Span
 }
@@ -44,6 +58,7 @@ export interface OrderItem {
 
 export interface SelectStatement {
   kind: 'select'
+  with: CommonTableExpression[]
   distinct: boolean
   items: SelectItem[]
   from: TableRef | null

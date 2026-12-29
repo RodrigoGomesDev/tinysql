@@ -29,7 +29,6 @@ export interface ErrorParamsByCode {
   expected_table_name: FoundToken
   expected_nulls_order: FoundToken
   expected_non_negative_integer: FoundToken & { clause: string }
-  subqueries_not_supported: Record<string, never>
   expected_expression: FoundToken
   expected_column_name: FoundToken & { qualifier: string }
   star_outside_count: { name: string }
@@ -60,7 +59,12 @@ export interface ErrorParamsByCode {
   ambiguous_column: { name: string; options: string }
   unknown_column_no_from: { name: string }
   unknown_column: { name: string; suggestion?: string }
+  subquery_column_count: { count: number }
+  outer_aggregate: { name: string }
+  duplicate_cte: { name: string }
+  cte_column_count: { name: string; expected: number; count: number }
   // Execution (runtime)
+  scalar_subquery_rows: Record<string, never>
   negate_non_numeric: { value: string }
   operator_not_numeric: { operator: string; value: string }
   function_not_numeric: { name: string; value: string }
@@ -106,7 +110,6 @@ export const ERROR_MESSAGES: { [C in ErrorCode]: (p: ErrorParamsByCode[C]) => st
   expected_table_name: (p) => `Expected table name but found ${describeFound(p)}`,
   expected_nulls_order: (p) => `Expected FIRST or LAST after NULLS but found ${describeFound(p)}`,
   expected_non_negative_integer: (p) => `${p.clause} expects a non-negative integer but found ${describeFound(p)}`,
-  subqueries_not_supported: () => 'Subqueries are not supported',
   expected_expression: (p) => `Expected an expression but found ${describeFound(p)}`,
   expected_column_name: (p) => `Expected column name after '${p.qualifier}.' but found ${describeFound(p)}`,
   star_outside_count: (p) => `'*' is only allowed in COUNT(*), not ${p.name}()`,
@@ -140,6 +143,11 @@ export const ERROR_MESSAGES: { [C in ErrorCode]: (p: ErrorParamsByCode[C]) => st
   ambiguous_column: (p) => `Column '${p.name}' is ambiguous; qualify it as one of: ${p.options}`,
   unknown_column_no_from: (p) => `Unknown column '${p.name}' (the query has no FROM clause)`,
   unknown_column: (p) => `Unknown column '${p.name}'${hint(p.suggestion)}`,
+  subquery_column_count: (p) => `A subquery used as a value must return 1 column, not ${p.count}`,
+  outer_aggregate: (p) => `${p.name}() over only outer-query columns is not supported`,
+  duplicate_cte: (p) => `WITH name '${p.name}' is defined more than once`,
+  cte_column_count: (p) => `WITH '${p.name}' names ${p.expected} columns but its query returns ${p.count}`,
+  scalar_subquery_rows: () => 'Subquery used as a value returned more than one row',
   negate_non_numeric: (p) => `Cannot negate non-numeric value '${p.value}'`,
   operator_not_numeric: (p) => `Operator '${p.operator}' expects numbers but got '${p.value}'`,
   function_not_numeric: (p) => `${p.name}() expects a number but got '${p.value}'`,

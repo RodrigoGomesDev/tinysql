@@ -103,6 +103,36 @@ ORDER BY votes DESC
 LIMIT 5;`,
   },
   {
+    title: 'Best of each genre',
+    description: 'CTE and a correlated subquery',
+    sql: `WITH scored AS (
+  SELECT movie_id, AVG(score) AS score, COUNT(*) AS votes
+  FROM ratings
+  GROUP BY movie_id
+)
+SELECT m.genre, m.title, ROUND(s.score, 2) AS avg_score, s.votes
+FROM movies m
+JOIN scored s ON s.movie_id = m.id
+WHERE s.votes >= 3
+  AND s.score = (SELECT MAX(b.score)
+                 FROM movies g
+                 JOIN scored b ON b.movie_id = g.id
+                 WHERE g.genre = m.genre AND b.votes >= 3)
+ORDER BY avg_score DESC, m.genre;`,
+  },
+  {
+    title: 'Nothing on streaming',
+    description: 'NOT EXISTS answered from a hash index',
+    sql: `SELECT c.name,
+       c.continent,
+       (SELECT COUNT(*) FROM movies m WHERE m.country_code = c.code) AS movies
+FROM countries c
+WHERE NOT EXISTS (SELECT 1
+                  FROM movies m
+                  WHERE m.country_code = c.code AND m.streaming)
+ORDER BY movies DESC, c.name;`,
+  },
+  {
     title: 'Busiest raters',
     description: 'DISTINCT counts and MIN / MAX over dates',
     sql: `SELECT user_id,

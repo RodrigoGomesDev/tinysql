@@ -5,6 +5,8 @@ import {
   columnRefs,
   conjuncts,
   exprToString,
+  mapExpr,
+  mapPlanExprs,
   schemaOf,
   subExpressions,
   withChildren,
@@ -27,24 +29,41 @@ export interface OptimizerOptions {
 /** Rule-based optimizer: constant folding, predicate pushdown, then projection pruning. */
 export function optimize(plan: PlanNode, options: OptimizerOptions = {}): OptimizerResult {
   const applied: string[] = []
-  let root = plan
+  const root = optimizePlan(plan, options, applied, new Map())
+  return { plan: root, applied }
+}
+
+function optimizePlan(plan: PlanNode, options: OptimizerOptions, applied: string[], done: Map<PlanNode, PlanNode>): PlanNode {
+  // Subqueries first: each is a plan of its own, and may be referenced by several expressions.
+  const inner = (e: BoundExpr): BoundExpr =>
+    mapExpr(e, (sub) => {
+      if (sub.kind !== 'subquery') return undefined
+      let optimized = done.get(sub.plan)
+      if (!optimized) {
+        optimized = optimizePlan(sub.plan, options, applied, done)
+        done.set(sub.plan, optimized)
+      }
+      return { ...sub, plan: optimized, operand: sub.operand ? inner(sub.operand) : null, args: sub.args.map(inner) }
+    })
+  let root = mapPlanExprs(plan, inner)
   if (options.constantFolding !== false) root = foldPlan(root, applied)
   if (options.predicatePushdown !== false) root = pushDown(root, [], applied)
   if (options.projectionPruning !== false) root = prune(root, new Set(schemaOf(root).map((c) => c.id)), applied)
-  return { plan: root, applied }
+  return root
 }
 
 // ---- Constant folding ----------------------------------------------------------
 
 /** Evaluates sub-expressions that reference no columns and simplifies boolean identities. */
 export function foldConstants(expr: BoundExpr): BoundExpr {
-  if (expr.kind === 'literal' || expr.kind === 'column' || expr.kind === 'aggregate') return expr
+  if (expr.kind === 'literal' || expr.kind === 'column' || expr.kind === 'aggregate' || expr.kind === 'param') return expr
   const rebuilt = withChildren(expr, subExpressions(expr).map(foldConstants))
   if (rebuilt.kind === 'binary' && (rebuilt.op === 'AND' || rebuilt.op === 'OR')) {
     const simplified = simplifyLogic(rebuilt.op, rebuilt.left, rebuilt.right)
     if (simplified) return simplified
   }
-  if (subExpressions(rebuilt).every((c) => c.kind === 'literal')) {
+  // A subquery has to run to have a value, even when nothing it reads varies.
+  if (rebuilt.kind !== 'subquery' && subExpressions(rebuilt).every((c) => c.kind === 'literal')) {
     try {
       const value = compileExpr(rebuilt, [])([])
       return { kind: 'literal', value, type: rebuilt.type }
@@ -131,6 +150,7 @@ function foldPlan(node: PlanNode, applied: string[]): PlanNode {
         }
       case 'Sort':
         return { ...n, input: visit(n.input), keys: n.keys.map((k) => ({ ...k, expr: fold(k.expr) })) }
+      case 'Derived':
       case 'Distinct':
       case 'Limit':
         return { ...n, input: visit(n.input) }
@@ -167,7 +187,20 @@ function pushDown(node: PlanNode, predicates: BoundExpr[], applied: string[]): P
       applied.push(
         `Pushed ${predicates.length === 1 ? 'a predicate' : `${predicates.length} predicates`} into the scan of ${node.alias}`,
       )
-      return { ...node, filter: andAll([...conjuncts(node.filter), ...predicates]) }
+      // Plain comparisons first, so a subquery only runs for rows that survive them.
+      const all = [...conjuncts(node.filter), ...predicates]
+      return { ...node, filter: andAll([...all.filter((p) => !hasSubquery(p)), ...all.filter(hasSubquery)]) }
+    }
+
+    case 'Derived': {
+      const through = predicates.length > 0 ? throughDerived(node, predicates) : null
+      if (through) {
+        applied.push(
+          `Pushed ${predicates.length === 1 ? 'a predicate' : `${predicates.length} predicates`} into ${node.cte ? `CTE ${node.cte}` : `subquery ${node.alias}`}`,
+        )
+        return { ...node, input: pushDown(through, [], applied) }
+      }
+      return withFilter({ ...node, input: pushDown(node.input, [], applied) }, predicates)
     }
 
     case 'Join': {
@@ -230,6 +263,31 @@ function pushDown(node: PlanNode, predicates: BoundExpr[], applied: string[]): P
   }
 }
 
+function hasSubquery(expr: BoundExpr): boolean {
+  return expr.kind === 'subquery' || subExpressions(expr).some(hasSubquery)
+}
+
+/**
+ * Rewrites predicates over a subquery's output in terms of its input and places them below
+ * its projection. Returns null when that would change the result (there is a LIMIT in the way).
+ */
+function throughDerived(node: Extract<PlanNode, { kind: 'Derived' }>, predicates: BoundExpr[]): PlanNode | null {
+  const insert = (input: PlanNode): PlanNode | null => {
+    if (input.kind === 'Sort' || input.kind === 'Distinct') {
+      const next = insert(input.input)
+      return next ? { ...input, input: next } : null
+    }
+    if (input.kind !== 'Project') return null
+    const source = new Map(input.exprs.map((e) => [e.column.id, e.expr]))
+    const outer = new Map(node.columns.map((c, i) => [c.id, source.get(node.from[i] as string)]))
+    // The extra projection that drops hidden sort columns only renames: go through it.
+    if (input.input.kind === 'Sort' || input.input.kind === 'Limit') return null
+    const rewritten = predicates.map((p) => mapExpr(p, (e) => (e.kind === 'column' ? outer.get(e.id) : undefined)))
+    return { ...input, input: withFilter(input.input, rewritten) }
+  }
+  return insert(node.input)
+}
+
 // ---- Projection pruning --------------------------------------------------------
 
 function addRefs(into: Set<string>, exprs: (BoundExpr | null)[]): Set<string> {
@@ -250,6 +308,12 @@ function prune(node: PlanNode, required: Set<string>, applied: string[]): PlanNo
     }
     case 'Values':
       return node
+    case 'Derived': {
+      const kept = node.columns.flatMap((c, i) => (required.has(c.id) ? [i] : []))
+      const columns = kept.map((i) => node.columns[i] as (typeof node.columns)[number])
+      const from = kept.map((i) => node.from[i] as string)
+      return { ...node, columns, from, input: prune(node.input, new Set(from), applied) }
+    }
     case 'Filter':
       return { ...node, input: prune(node.input, addRefs(new Set(required), [node.predicate]), applied) }
     case 'Project': {

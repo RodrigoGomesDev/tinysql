@@ -23,7 +23,7 @@ export const KEYWORDS = new Set([
   'SELECT', 'DISTINCT', 'FROM', 'WHERE', 'GROUP', 'BY', 'HAVING', 'ORDER', 'ASC', 'DESC',
   'LIMIT', 'OFFSET', 'AS', 'AND', 'OR', 'NOT', 'IN', 'IS', 'NULL', 'LIKE', 'ILIKE', 'BETWEEN',
   'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'TRUE', 'FALSE', 'JOIN', 'INNER', 'LEFT', 'OUTER',
-  'CROSS', 'ON', 'EXPLAIN',
+  'CROSS', 'ON', 'EXPLAIN', 'WITH', 'EXISTS',
 ])
 
 /** `name` as it has to be written in a query: quoted when it is a keyword or not a plain word. */
